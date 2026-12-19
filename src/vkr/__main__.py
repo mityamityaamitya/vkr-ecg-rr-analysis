@@ -11,6 +11,9 @@ def main():
     parser.add_argument("action", choices=["check", "repair", "pilot", "batch"])
     parser.add_argument("--config", type=Path, default=Path("configs/base.json"))
     parser.add_argument("--workers", type=int, default=5)
+    parser.add_argument(
+        "--from-dir", type=Path, help="Каталог скачанных .dat для автономного ремонта"
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
     T.mkdir(parents=True, exist_ok=True)
@@ -36,7 +39,7 @@ def main():
     ):
         parser.error("Параметры")
     if args.action == "repair":
-        repair()
+        repair(args.from_dir)
     if args.action in ("repair", "check"):
         catalog(c["channels"])
     else:

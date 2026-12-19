@@ -118,10 +118,15 @@ def restore(p: Path, url: str, sha: str = "", fetch=urlopen) -> str:
     return error
 
 
-def repair():
+def repair(directory: Path | None = None):
     hashes = {}
     try:
-        with urlopen(URL + "SHA256SUMS.txt", timeout=15) as f:
+        manifest = "SHA256SUMS.txt"
+        with (
+            urlopen(URL + manifest, timeout=15)
+            if directory is None
+            else (directory / manifest).open("rb")
+        ) as f:
             for line in f:
                 parts = line.decode().split()
                 if len(parts) == 2:
@@ -131,7 +136,12 @@ def repair():
     rows = []
     for t in TARGETS:
         key = t + ".dat"
-        status = restore(ROOT / t, URL + key, hashes.get(key, ""))
+        source = (
+            URL + key
+            if directory is None
+            else (directory.resolve() / Path(key).name).as_uri()
+        )
+        status = restore(ROOT / t, source, hashes.get(key, ""))
         logging.info("%s %s", key, status)
         rows.append(dict(file=key, status=status, sha=hashes.get(key, "")))
     table("repair.csv", rows)
