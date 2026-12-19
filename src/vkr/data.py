@@ -39,9 +39,9 @@ def table(name: str, rows: list) -> None:
 
 def header(p: Path):
     lines = [
-        l.split()
-        for l in p.with_suffix(".hea").read_text().splitlines()
-        if l.strip() and not l.startswith("#")
+        line.split()
+        for line in p.with_suffix(".hea").read_text().splitlines()
+        if line.strip() and not line.startswith("#")
     ]
     _, k, fs, n, *_ = lines[0]
     a = lines[1:]

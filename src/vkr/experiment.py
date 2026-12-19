@@ -286,7 +286,9 @@ def run(c: dict, pilot: bool, workers: int):
     if pilot:
         for s in jobs:
             figures(s, c)
-    out: dict = {name: [] for name in ["masks", "metrics", "peaks", "rr", "review", "nk"]}
+    out: dict = {
+        name: [] for name in ["masks", "metrics", "peaks", "rr", "review", "nk"]
+    }
     pool: dict = {}
     summary = []
     with ProcessPoolExecutor(workers) as executor:

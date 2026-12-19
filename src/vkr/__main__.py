@@ -33,6 +33,9 @@ def main():
         if args.action == "batch" and json.loads((T / "pilot.json").read_text()) != c:
             parser.error("Повторите пилот")
         run(c, args.action == "pilot", args.workers)
+        from .report import report
+
+        report(args.action)
 
 
 if __name__ == "__main__":
