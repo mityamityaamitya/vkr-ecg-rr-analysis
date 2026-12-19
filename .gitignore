@@ -1,0 +1,17 @@
+# данные и артефакты — не в git
+../data/
+data/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
+outputs/
+*.png
+*.pdf
+*.parquet
+*.h5
+*.hdf5
+*.npy
+*.npz
