@@ -17,7 +17,19 @@ def main():
     F.mkdir(parents=True, exist_ok=True)
     c = json.loads(args.config.read_text())
     if (
-        len(set(c["channels"])) != 2
+        args.workers < 1
+        or len(c["channels"]) != 2
+        or len(set(c["channels"])) != 2
+        or len(c["bands"]) != 2
+        or len(c["hf"]) != 2
+        or not c["levels"]
+        or c["sources"] < 1
+        or c["context_s"] < 1
+        or not 0 < c["tolerance_ms"] < 500
+        or any(not 0 < x < min(c["rates"]) / 2 for x in c["hf"])
+        or any(
+            not 0 < c[k] < 1 for k in ("flat", "rail", "high", "drift", "similarity")
+        )
         or c["seconds"] < 5
         or any(not 0 < x < 1 for x in c["levels"] + [c["threshold"]])
         or any(not 0 < lo < hi < min(c["rates"]) / 2 for lo, hi in c["bands"])
@@ -30,7 +42,10 @@ def main():
     else:
         from .experiment import run
 
-        if args.action == "batch" and json.loads((T / "pilot.json").read_text()) != c:
+        if args.action == "batch" and (
+            not (T / "pilot.json").exists()
+            or json.loads((T / "pilot.json").read_text()) != c
+        ):
             parser.error("Повторите пилот")
         run(c, args.action == "pilot", args.workers)
         from .report import report

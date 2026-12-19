@@ -137,6 +137,18 @@ def compare(s, c, start, kind, out, draw=False):
             truth = ann[(ann >= start) & (ann < start + w)] - start
         out["nk"].append(dict(**meta, quality=json.dumps(nk_quality(x, fs))))
     labels = ["II, мВ", "PLETH, NU"] if x.shape[1] == 2 else ["ЭКГ, мВ"]
+    if kind in ("clean", "artificial"):
+        archive = T.parent / "signals"
+        archive.mkdir(exist_ok=True)
+        np.savez_compressed(
+            archive / (key + ".npz"),
+            fs=fs,
+            sample=origin,
+            **{
+                f"{v['kind']}_{v['target']}_{v['level']}": y
+                for y, v, _ in variants(x, fs, key, c)
+            },
+        )
     baseline = {}
     for y, scenario, details in variants(x, fs, key, c):
         if kind != "clean" and kind != "artificial" and details:
