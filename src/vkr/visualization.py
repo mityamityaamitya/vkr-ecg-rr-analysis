@@ -72,7 +72,50 @@ def plot(
         ax.grid(alpha=0.2)
     axes[0, 0].legend(ncol=3, loc="upper right", fontsize=8)
     axes[-1, 0].set_xlabel("От начала записи, с")
+    for key, label in {
+        "clean": "вероятно чистое",
+        "noisy": "вероятно шумное",
+        "uncertain": "неоднозначное",
+        "contact": "потеря контакта",
+        "motion": "движение",
+        "weak": "ослабление",
+        "breathing": "дыхание",
+        "artificial": "модель",
+    }.items():
+        title = title.replace(" / " + key, " / " + label)
     fig.suptitle(title)
     fig.tight_layout()
     fig.savefig(F / file, dpi=110)
+    plt.close(fig)
+
+
+def master_view(record: str, segments: list, channels: list):
+    """Обзор пары по времени master. Серый фон обозначает недоступные интервалы."""
+    from .data import read
+
+    fig, axes = plt.subplots(2, 1, figsize=(13, 5), sharex=True)
+    for s in segments:
+        if s["record"] != record or not s["n"]:
+            continue
+        scale = s["fs"] * 3600
+        start = s["offset"]
+        if not s["valid"]:
+            for ax in axes:
+                ax.axvspan(start / scale, (start + s["n"]) / scale, color=".82")
+            continue
+        x = read(Path(s["path"]), 0, s["n"], channels)
+        for i, ax in enumerate(axes):
+            y = x[:, i]
+            for a, b in runs(np.isfinite(y)):
+                ix = envelope(y[a:b]) + a
+                ax.plot(
+                    (ix + start) / scale, y[ix], lw=0.5, color=["#345577", "#b25421"][i]
+                )
+    for ax, label in zip(axes, ["II, мВ", "PLETH, NU"]):
+        ax.set_ylabel(label)
+        ax.grid(alpha=0.2)
+    axes[1].set_xlabel("От начала записи, ч")
+    fig.suptitle(record + "   •   исходная пара, серым отмечены недоступные сегменты")
+    fig.tight_layout()
+    fig.savefig(F / "master.png", dpi=120)
     plt.close(fig)

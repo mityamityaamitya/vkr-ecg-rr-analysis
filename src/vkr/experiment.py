@@ -284,6 +284,9 @@ def run(c: dict, pilot: bool, workers: int):
             )
         )
     if pilot:
+        from .visualization import master_view
+
+        master_view(jobs[0]["record"], segments, c["channels"])
         for s in jobs:
             figures(s, c)
     out: dict = {
