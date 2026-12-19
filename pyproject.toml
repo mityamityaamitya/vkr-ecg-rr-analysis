@@ -3,3 +3,18 @@ pythonpath=["src"]
 [tool.mypy]
 ignore_missing_imports=true
 check_untyped_defs=true
+
+[project]
+name = "vkr"
+version = "0.1.0"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+  "wfdb==4.3.1", "neurokit2==0.3.0", "pandas==3.1.2",
+  "numpy==2.5.5", "scipy==1.18.1", "matplotlib==3.11.2",
+]
+
+[dependency-groups]
+dev = ["pytest==9.0.2", "ruff==0.15.2", "mypy==1.19.1"]
+
+[tool.uv]
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
