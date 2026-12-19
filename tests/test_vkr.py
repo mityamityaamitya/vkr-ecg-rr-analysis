@@ -1,0 +1,154 @@
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from vkr import data
+from vkr.data import digital, header, read, restore
+from vkr.detection import artificial, detect, intervals
+from vkr.evaluation import evaluate, match
+from vkr.experiment import windows
+from vkr.noise import variants
+from vkr.quality import group, quality
+from vkr.rejection import scores
+
+C = json.loads(Path("configs/base.json").read_text())
+
+
+def fixture(p, fmt=16, names=("II", "PLETH")):
+    x = np.array([[1, 2], [-128 if fmt == 80 else -32768, 4], [5, 6]])
+    p.with_suffix(".hea").write_text(
+        f"{p.name} 2 125 3\n"
+        + "".join(
+            f"{p.name}.dat {fmt} 2(0)/mV 8 0 {x[0, i]} {x[:, i].sum()} 0 {name}\n"
+            for i, name in enumerate(names)
+        )
+    )
+    p.with_suffix(".dat").write_bytes(
+        (x + 128).astype("u1").tobytes() if fmt == 80 else x.astype("<i2").tobytes()
+    )
+    return p
+
+
+@pytest.mark.parametrize("fmt", [16, 80])
+def test_integrity(tmp_path, fmt):
+    p = fixture(tmp_path / "s", fmt)
+    _, n, a = header(p)
+    d = p.with_suffix(".dat")
+    digital(d, n, a)
+    y = read(p, 0, 3, ["PLETH", "II"])
+    assert np.isnan(y[1, 1]) and y[1, 0] == 2
+    raw = d.read_bytes()
+    for index, error in [(0, "initial"), (-1, "checksum")]:
+        bad = bytearray(raw)
+        bad[index] ^= 1
+        d.write_bytes(bad)
+        with pytest.raises(ValueError, match=error):
+            digital(d, n, a)
+    d.write_bytes(raw[:-1])
+    with pytest.raises(ValueError, match="size"):
+        digital(d, n, a)
+
+
+def test_repair(tmp_path):
+    p = fixture(tmp_path / "s")
+    d = p.with_suffix(".dat")
+    raw = d.read_bytes()
+    d.write_bytes(b"old")
+
+    class Response(io.BytesIO):
+        headers = {}
+
+    assert "size" in restore(p, "", fetch=lambda *a, **k: Response(b"bad"))
+    assert d.read_bytes() == b"old"
+    assert restore(p, "", fetch=lambda *a, **k: Response(raw)) == "restored"
+    assert next(tmp_path.glob("*.bak")).read_bytes() == b"old"
+    assert restore(p, "", fetch=None) == "ok"
+
+
+def test_duplicate_channels(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "ROOT", tmp_path)
+    monkeypatch.setattr(data, "T", tmp_path)
+    d = tmp_path / "p00/p01"
+    d.mkdir(parents=True)
+    for i in [1, 2]:
+        fixture(d / f"a{i}")
+        fixture(d / f"b{i}", names=("V", "PLETH"))
+        (d / f"p01-{i}.hea").write_text(f"p01-{i}/3 2 125 8\na{i} 3\n~ 2\nb{i} 3\n")
+    records, segments = data.catalog()
+    assert records[1]["duplicate"] == "p01-1"
+    assert [s["status"] for s in segments[:3]] == ["partial", "gap", "channels"]
+    assert segments[2]["offset"] == 5 and segments[0]["longest"] == 1
+
+
+def test_inventory(tmp_path):
+    dest = tmp_path / "old"
+    dest.write_text("safe")
+    for root in (tmp_path, tmp_path / "missing"):
+        assert subprocess.run(
+            [sys.executable, "scripts/inventory.py", root, "-o", dest]
+        ).returncode
+        assert dest.read_text() == "safe"
+
+
+@pytest.mark.parametrize("fs", [100, 125])
+def test_signal(fs):
+    x, ref = artificial(fs, 30)
+    assert np.array_equal(detect(x[:, 0], fs, "energy"), ref)
+    ix, rr = intervals(ref, x[:, 0], fs)
+    assert np.all(rr == 800)
+    assert (scores(x, ref, fs, False) > 0.65).all()
+    x[ref[1] + 1] = np.nan
+    assert 1 not in intervals(ref, x[:, 0], fs)[0]
+    assert len(windows(10800 * fs, 30 * fs)) == 360
+    assert len(windows(60 * fs - 1, 30 * fs)) == 1
+    for z in [np.ones(fs * 30), x[:, 0], np.full(fs * 30, np.nan)]:
+        assert quality(z, fs, 0, C)["category"] == "unusable"
+
+
+def test_noise():
+    x = np.repeat(artificial(100, 30)[0], 2, axis=1)
+    original = x.copy()
+    a = list(variants(x, 100, "s", C))
+    b = list(variants(x, 100, "s", C))
+    assert len(a) == 37 and np.array_equal(x, original)
+    for (y, tag, details), (z, _, _) in zip(a, b):
+        np.testing.assert_equal(y, z)
+        if tag["target"] == "ecg":
+            np.testing.assert_equal(y[:, 1], x[:, 1])
+    for k in ["motion", "weak", "breathing", "contact"]:
+        det = [d[0] for _, t, d in a if t["kind"] == k and t["target"] == "both"]
+        if k == "contact":
+            assert det[-1]["fraction"] > det[0]["fraction"]
+        else:
+            assert det[-1]["snr_db"] < det[0]["snr_db"]
+
+
+def test_evaluate():
+    ref = np.array([0, 100, 200, 300])
+    p = np.array([0, 95, 105, 300])
+    assert match(ref, p, 10).tolist() == [0, 1, -1, 3]
+    ix, rr = intervals(p, np.ones(301), 100)
+    before, after, _ = evaluate(ref, p, 100, ix, rr, np.zeros(3), C, True)
+    assert before["matched"] == 1 and before["fn"] == before["fp"] == 1
+    assert before["wrong"] == 2 / 3 and before["over50"] == 0
+    assert after["coverage"] == 0 and np.isnan(after["mae"])
+
+
+def test_split():
+    assert group("c05", "p000107") == group("c06", "p000107")
+    assert group("p000107", "p000107")[1] != group("p000109", "p000107")[1]
+
+
+@pytest.mark.skipif(not data.ROOT.exists(), reason="локальный пилот")
+def test_pilot():
+    p = data.ROOT / "p00/p000107/3805787_0212"
+    fs, n, a = header(p)
+    assert (fs, n) == (125, 3015875)
+    digital(p.with_suffix(".dat"), n, a)
+    assert np.isfinite(read(p, 0, n, C["channels"])).all()
+    assert len(windows(n, fs * 30)) == 804
