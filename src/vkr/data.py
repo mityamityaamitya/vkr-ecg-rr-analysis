@@ -127,23 +127,24 @@ def repair(directory: Path | None = None):
         for entry in saved.read_text().splitlines():
             sha, key = entry.split()
             hashes[key] = sha
-    try:
-        manifest = "SHA256SUMS.txt"
-        with (
-            urlopen(URL + manifest, timeout=15)
-            if directory is None
-            else (directory / manifest).open("rb")
-        ) as f:
-            for line in f:
-                parts = line.decode().split()
-                if len(parts) == 2 and re.fullmatch("[0-9a-f]{64}", parts[0]):
-                    key = parts[1].removeprefix("./")
-                    if key in wanted:
-                        hashes[key] = parts[0]
-                    if wanted <= hashes.keys():
-                        break
-    except OSError as e:
-        logging.warning("%s", e)
+    if not wanted <= hashes.keys():
+        try:
+            manifest = "SHA256SUMS.txt"
+            with (
+                urlopen(URL + manifest, timeout=15)
+                if directory is None
+                else (directory / manifest).open("rb")
+            ) as f:
+                for line in f:
+                    parts = line.decode().split()
+                    if len(parts) == 2 and re.fullmatch("[0-9a-f]{64}", parts[0]):
+                        key = parts[1].removeprefix("./")
+                        if key in wanted:
+                            hashes[key] = parts[0]
+                        if wanted <= hashes.keys():
+                            break
+        except OSError as e:
+            logging.warning("%s", e)
     rows = []
     for t in TARGETS:
         key = t + ".dat"

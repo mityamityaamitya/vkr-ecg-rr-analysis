@@ -212,3 +212,26 @@ def test_rejection_reason():
     assert decision(2, sc, reasons, 0.65) == "right_amplitude"
     assert decision(3, sc, reasons, 0.65) == "left_amplitude"
     assert decision(4, sc, reasons, 0.65) == "accept"
+
+
+def test_offline_artifacts(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(data, "ROOT", tmp_path)
+    monkeypatch.setattr(data, "T", tmp_path)
+    monkeypatch.setattr(data, "TARGETS", ["s"])
+    p = fixture(tmp_path / "s")
+    d = p.with_suffix(".dat")
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs/physionet.sha256").write_text(
+        "".join(
+            f"{data.digest(file)} {file.name}\n" for file in [d, p.with_suffix(".hea")]
+        )
+    )
+    monkeypatch.setattr(
+        data, "urlopen", lambda *a, **kw: pytest.fail("unexpected network")
+    )
+    data.repair()
+    assert "s.dat,ok," in (tmp_path / "repair.csv").read_text()
+    d.write_bytes(b"corrupt")
+    data.repair(tmp_path / "empty")
+    assert d.read_bytes() == b"corrupt"
