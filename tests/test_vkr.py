@@ -152,3 +152,11 @@ def test_pilot():
     digital(p.with_suffix(".dat"), n, a)
     assert np.isfinite(read(p, 0, n, C["channels"])).all()
     assert len(windows(n, fs * 30)) == 804
+
+
+def test_qrs_marks(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "wfdb", None)
+    np.array([1029, 16 * 1024 + 15, 59 * 1024, 0, 1100, 1025, 0], dtype="<u2").tofile(
+        tmp_path / "a.qrs"
+    )
+    assert data.qrs(tmp_path / "a").tolist() == [5, 1121]

@@ -266,7 +266,8 @@ def read(p: Path, start: int, end: int, channels: list) -> np.ndarray:
 
 def qrs(p: Path):
     if wfdb:
-        return wfdb.rdann(str(p), "qrs").sample
+        ann = wfdb.rdann(str(p), "qrs")
+        return ann.sample[np.array(ann.symbol) == "N"]
     words = np.fromfile(p.with_suffix(".qrs"), "<u2")
     peaks = []
     t = i = 0
@@ -280,5 +281,6 @@ def qrs(p: Path):
             i += (dt + 1) // 2
         elif code < 59:
             t += dt
-            peaks.append(t)
+            if code == 1:
+                peaks.append(t)
     return np.array(peaks)
