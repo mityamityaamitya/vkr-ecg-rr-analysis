@@ -1,0 +1,8 @@
+{
+ "seed": 20261219, "pilot":"3805787_0212", "development":"p000107",
+ "channels":["II","PLETH"], "rates":[100,125], "seconds":30,
+ "bands":[[0.5,35],[0.4,8]], "hf":[35,10],
+ "flat":0.35, "rail":0.08, "drift":0.55, "high":0.18, "similarity":0.65,
+ "threshold":0.65, "tolerance_ms":100, "levels":[0.25,0.55,0.85],
+ "sources":3, "context_s":5
+}
