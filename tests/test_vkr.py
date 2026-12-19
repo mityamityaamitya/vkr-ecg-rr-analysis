@@ -160,3 +160,33 @@ def test_qrs_marks(tmp_path, monkeypatch):
         tmp_path / "a.qrs"
     )
     assert data.qrs(tmp_path / "a").tolist() == [5, 1121]
+
+
+@pytest.mark.parametrize("rate", [100, 125])
+def test_full_detectors(rate):
+    pytest.importorskip("wfdb")
+    pytest.importorskip("neurokit2")
+    x, ref = artificial(rate, 30)
+    for method in ("xqrs", "neurokit"):
+        hits = detect(x[:, 0], rate, method)
+        assert np.array_equal(match(ref, hits, 0.1 * rate), np.arange(len(ref)))
+
+
+@pytest.mark.skipif(not data.ROOT.exists(), reason="требуются локальные записи")
+def test_full_data(monkeypatch):
+    wfdb = pytest.importorskip("wfdb")
+    pytest.importorskip("neurokit2")
+    from vkr.detection import nk_quality
+
+    p = data.ROOT / "p00/p000107/3805787_0212"
+    a = Path("../data/apnea-ecg/a01")
+    hdr = wfdb.rdheader(str(p))
+    assert hdr.sig_len == 3015875 and hdr.fs == 125
+    x = read(p, 0, 3750, C["channels"])
+    ann = data.qrs(a)
+    assert len(ann) == 29938
+    assert all(0 <= v <= 1 for v in nk_quality(x, 125).values())
+    assert set(nk_quality(x, 125)) == {"ecg", "ppg"}
+    monkeypatch.setattr(data, "wfdb", None)
+    np.testing.assert_allclose(x, read(p, 0, 3750, C["channels"]))
+    np.testing.assert_equal(ann, data.qrs(a))
