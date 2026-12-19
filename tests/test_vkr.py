@@ -190,3 +190,13 @@ def test_full_data(monkeypatch):
     monkeypatch.setattr(data, "wfdb", None)
     np.testing.assert_allclose(x, read(p, 0, 3750, C["channels"]))
     np.testing.assert_equal(ann, data.qrs(a))
+
+
+def test_official_size_conflict(tmp_path):
+    p = fixture(tmp_path / "s")
+    d = p.with_suffix(".dat")
+    d.write_bytes(d.read_bytes() + b"extra")
+    assert restore(p, "", data.digest(d), fetch=None).startswith(
+        "source_conflict: size"
+    )
+    assert d.read_bytes().endswith(b"extra")

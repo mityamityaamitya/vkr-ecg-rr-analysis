@@ -94,8 +94,9 @@ def restore(p: Path, url: str, sha: str = "", fetch=urlopen) -> str:
     try:
         check(d)
         return "ok"
-    except ValueError:
-        pass
+    except ValueError as exc:
+        if sha and d.is_file() and digest(d) == sha:
+            return f"source_conflict: {exc}"
     error = ""
     for _ in range(2):
         try:
@@ -119,7 +120,13 @@ def restore(p: Path, url: str, sha: str = "", fetch=urlopen) -> str:
 
 
 def repair(directory: Path | None = None):
+    wanted = {name + ext for name in TARGETS for ext in (".dat", ".hea")}
     hashes = {}
+    saved = Path("configs/physionet.sha256")
+    if saved.is_file():
+        for entry in saved.read_text().splitlines():
+            sha, key = entry.split()
+            hashes[key] = sha
     try:
         manifest = "SHA256SUMS.txt"
         with (
@@ -129,8 +136,12 @@ def repair(directory: Path | None = None):
         ) as f:
             for line in f:
                 parts = line.decode().split()
-                if len(parts) == 2:
-                    hashes[parts[1].removeprefix("./")] = parts[0]
+                if len(parts) == 2 and re.fullmatch("[0-9a-f]{64}", parts[0]):
+                    key = parts[1].removeprefix("./")
+                    if key in wanted:
+                        hashes[key] = parts[0]
+                    if wanted <= hashes.keys():
+                        break
     except OSError as e:
         logging.warning("%s", e)
     rows = []
@@ -141,9 +152,22 @@ def repair(directory: Path | None = None):
             if directory is None
             else (directory.resolve() / Path(key).name).as_uri()
         )
-        status = restore(ROOT / t, source, hashes.get(key, ""))
+        h = hashes.get(t + ".hea")
+        if h and digest((ROOT / t).with_suffix(".hea")) != h:
+            status = "header_sha_mismatch"
+        else:
+            status = restore(ROOT / t, source, hashes.get(key, ""))
         logging.info("%s %s", key, status)
-        rows.append(dict(file=key, status=status, sha=hashes.get(key, "")))
+        d = (ROOT / t).with_suffix(".dat")
+        rows.append(
+            dict(
+                file=key,
+                status=status,
+                sha=hashes.get(key, ""),
+                local_sha=digest(d) if d.exists() else "",
+                header_sha=h,
+            )
+        )
     table("repair.csv", rows)
 
 
