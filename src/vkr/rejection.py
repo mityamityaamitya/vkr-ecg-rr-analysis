@@ -1,0 +1,46 @@
+import numpy as np
+from scipy import signal
+
+from .visualization import filtered
+
+
+def scores(x: np.ndarray, peaks: np.ndarray, fs: int, ppg_ok: bool):
+    """Сходство с медианным комплексом, локальная ВЧ составляющая и задержка PPG."""
+    r = int(0.12 * fs)
+    values = np.zeros(len(peaks))
+    inside = np.flatnonzero((peaks >= r) & (peaks < len(x) - r))
+    beats = x[peaks[inside, None] + np.arange(-r, r), 0]
+    good = np.isfinite(beats).all(1)
+    inside = inside[good]
+    beats = beats[good]
+    if len(beats) < 3:
+        return values
+    beats -= beats.mean(1, keepdims=True)
+    template = np.median(beats, axis=0)
+    corr = (
+        beats
+        @ template
+        / (np.linalg.norm(beats, axis=1) * np.linalg.norm(template) + 1e-12)
+    )
+    rough = np.std(np.diff(beats, n=2), axis=1) / (beats.std(1) + 1e-12)
+    amplitude = beats.std(1)
+    ratio = amplitude / (np.median(amplitude) + 1e-12)
+    values[inside] = (
+        np.clip(corr, 0, 1)
+        * np.clip(1.2 - 0.45 * rough, 0, 1)
+        * np.minimum.reduce([np.ones_like(ratio), ratio * 3, 3 / (ratio + 1e-12)])
+    )
+    if x.shape[1] > 1 and ppg_ok:
+        y = filtered(x[:, 1], fs, [0.5, 6])
+        pulses = signal.find_peaks(y, distance=0.30 * fs, prominence=0.45 * np.std(y))[
+            0
+        ]
+        if len(pulses):
+            delay = (
+                np.r_[pulses, len(y) + fs][np.searchsorted(pulses, peaks + 0.10 * fs)]
+                - peaks
+            ) / fs
+            valid = delay[delay < 0.6]
+            if len(valid) >= len(peaks) * 0.6:
+                values[abs(delay - np.median(valid)) > 0.12] *= 0.85
+    return values
