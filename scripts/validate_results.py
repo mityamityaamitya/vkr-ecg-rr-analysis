@@ -1,6 +1,7 @@
 """Проверка сохранённых пар RR, порогов и полноты испытаний без чтения исходной БД."""
 
 import csv
+import gzip
 import json
 from collections import Counter
 from math import isclose, isfinite
@@ -59,6 +60,38 @@ def validate(mode: str):
     print(mode, "RR", counts.total(), "принято", accepted.total())
 
 
+def validate_streams():
+    """Проверить RR сплошного прогона без загрузки таблиц пиков в память."""
+    seg = {r["segment"]: r for r in rows(T / "segments.csv")}
+    stats: Counter = Counter()
+    for row in rows(T / "batch_summary.csv"):
+        sid = row["segment"]
+        s = seg.get(sid, {"offset": 0, "fs": 100})
+        fs = int(s["fs"])
+        start = int(s["offset"])
+        prev: dict = {}
+        with gzip.open(T / "batch" / (sid + ".csv.gz"), "rt") as f:
+            it = csv.reader(f)
+            if next(it) != ["method", "sample", "rr_ms", "score", "decision"]:
+                raise ValueError(f"Некорректные поля {sid}")
+            for method, sample, duration, score, why in it:
+                t = int(sample)
+                if t < start or t <= prev.get(method, -1):
+                    raise ValueError(f"Нарушена шкала {sid} {method} {t}")
+                stats[method, "peaks"] += 1
+                if duration:
+                    if (
+                        not isclose((t - prev[method]) * 1000 / fs, float(duration))
+                        or not 0 <= float(score) <= 1
+                    ):
+                        raise ValueError(f"Ошибочный RR {sid} {method} {t}")
+                    stats[method, "rr"] += 1
+                    stats[method, "accepted"] += int(why == "accept")
+                prev[method] = t
+    print(dict(stats))
+
+
 if __name__ == "__main__":
     for mode in ("pilot", "batch"):
         validate(mode)
+    validate_streams()
