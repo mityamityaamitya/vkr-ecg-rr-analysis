@@ -11,7 +11,7 @@ def quality(x: np.ndarray, fs: int, ch: int, c: dict) -> dict:
     """Оценка одного окна. Пропуски исключают спектральную оценку."""
     valid = np.isfinite(x)
     z = x[valid]
-    out = dict(
+    out: dict = dict(
         missing=1 - valid.mean(),
         flat=np.nan,
         rail=np.nan,

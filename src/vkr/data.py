@@ -64,7 +64,7 @@ def digital(path: Path, n: int, a: list) -> np.ndarray:
         raise ValueError("missing")
     if path.stat().st_size != size:
         raise ValueError(f"size {path.stat().st_size}/{size}")
-    x = np.memmap(
+    x: np.ndarray = np.memmap(
         path, mode="r", dtype="<i2" if fmt == "16" else "u1", shape=(n, len(a))
     )
     if fmt == "80":
@@ -144,7 +144,7 @@ def runs(mask: np.ndarray):
 def catalog(pair=("II", "PLETH")):
     records = []
     segments = []
-    seen = {}
+    seen: dict = {}
     for master in sorted(ROOT.glob("p*/p*/p*-*.hea")):
         if master.stem.endswith("n"):
             continue

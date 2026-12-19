@@ -33,7 +33,7 @@ def blocks(job):
         raise ValueError(fs)
     names = c["channels"] if s["patient"].startswith("p") else ["ECG"]
     rows = []
-    prev = {}
+    prev: dict = {}
     with gzip.open(folder / (p.name + ".csv.gz"), "wt", compresslevel=2) as out:
         writer = csv.writer(out)
         writer.writerow(["method", "sample", "rr_ms", "score", "decision"])
@@ -286,8 +286,8 @@ def run(c: dict, pilot: bool, workers: int):
     if pilot:
         for s in jobs:
             figures(s, c)
-    out = {name: [] for name in ["masks", "metrics", "peaks", "rr", "review", "nk"]}
-    pool = {}
+    out: dict = {name: [] for name in ["masks", "metrics", "peaks", "rr", "review", "nk"]}
+    pool: dict = {}
     summary = []
     with ProcessPoolExecutor(workers) as executor:
         for s, rows in zip(
