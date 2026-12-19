@@ -32,7 +32,7 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 # инвентаризация записей по заголовкам
-python3 scripts/inventory.py ../data > docs/inventory.csv
+python3 scripts/inventory.py ../data -o docs/inventory.csv
 ```
 
 ## Лицензии и цитирование

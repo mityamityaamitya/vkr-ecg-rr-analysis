@@ -5,10 +5,13 @@
 Выводит CSV в stdout и сводку в stderr.
 
 Запуск:
-    python3 scripts/inventory.py ../data > docs/inventory.csv
+    python3 scripts/inventory.py ../data -o docs/inventory.csv
 """
+
 from __future__ import annotations
 
+import argparse
+import tempfile
 import csv
 import glob
 import sys
@@ -55,19 +58,21 @@ def inventory_apnea(data: Path) -> list[dict]:
             continue
         dur_h = h["nsamp"] / h["fs"] / 3600 if h["fs"] else 0
         extra = (data / "apnea-ecg" / f"{name}r.hea").exists()
-        rows.append({
-            "db": "apnea-ecg",
-            "record": name,
-            "duration_h": round(dur_h, 2),
-            "fs_hz": h["fs"],
-            "n_segments": h["nseg"],
-            "signals": "|".join(h["sigs"]),
-            "has_ecg": any(s in ECG_NAMES for s in h["sigs"]),
-            "has_ppg": any(s in PPG_NAMES for s in h["sigs"]),
-            "has_resp_spo2": extra,
-            "has_apn_ann": (data / "apnea-ecg" / f"{name}.apn").exists(),
-            "has_qrs_ann": (data / "apnea-ecg" / f"{name}.qrs").exists(),
-        })
+        rows.append(
+            {
+                "db": "apnea-ecg",
+                "record": name,
+                "duration_h": round(dur_h, 2),
+                "fs_hz": h["fs"],
+                "n_segments": h["nseg"],
+                "signals": "|".join(h["sigs"]),
+                "has_ecg": any(s in ECG_NAMES for s in h["sigs"]),
+                "has_ppg": any(s in PPG_NAMES for s in h["sigs"]),
+                "has_resp_spo2": extra,
+                "has_apn_ann": (data / "apnea-ecg" / f"{name}.apn").exists(),
+                "has_qrs_ann": (data / "apnea-ecg" / f"{name}.qrs").exists(),
+            }
+        )
     return rows
 
 
@@ -91,7 +96,9 @@ def inventory_mimic(data: Path) -> list[dict]:
             if lp.exists():
                 sigs = parse_header(lp)["sigs"]
         # сегменты перечислены в master-заголовке, начиная с 3-й строки
-        seg_names = [ln.split()[0] for ln in lines[2:] if ln.strip() and not ln.startswith("#")]
+        seg_names = [
+            ln.split()[0] for ln in lines[2:] if ln.strip() and not ln.startswith("#")
+        ]
         seg_with_both = 0
         seg_total = 0
         for sn in seg_names:
@@ -102,38 +109,68 @@ def inventory_mimic(data: Path) -> list[dict]:
             if not sh:
                 continue
             seg_total += 1
-            if any(s in ECG_NAMES for s in sh["sigs"]) and any(s in PPG_NAMES for s in sh["sigs"]):
+            if any(s in ECG_NAMES for s in sh["sigs"]) and any(
+                s in PPG_NAMES for s in sh["sigs"]
+            ):
                 seg_with_both += 1
-        rows.append({
-            "db": "mimic3wdb-matched",
-            "record": f"{p.parent.name}/{name}",
-            "duration_h": round(dur_h, 2),
-            "fs_hz": h["fs"],
-            "n_segments": h["nseg"],
-            "signals": "|".join(sigs),
-            "has_ecg": any(s in ECG_NAMES for s in sigs),
-            "has_ppg": any(s in PPG_NAMES for s in sigs),
-            "has_resp_spo2": False,
-            "has_apn_ann": False,
-            "has_qrs_ann": False,
-            "segments_with_ecg_and_ppg": seg_with_both,
-            "segments_total": seg_total,
-        })
+        rows.append(
+            {
+                "db": "mimic3wdb-matched",
+                "record": f"{p.parent.name}/{name}",
+                "duration_h": round(dur_h, 2),
+                "fs_hz": h["fs"],
+                "n_segments": h["nseg"],
+                "signals": "|".join(sigs),
+                "has_ecg": any(s in ECG_NAMES for s in sigs),
+                "has_ppg": any(s in PPG_NAMES for s in sigs),
+                "has_resp_spo2": False,
+                "has_apn_ann": False,
+                "has_qrs_ann": False,
+                "segments_with_ecg_and_ppg": seg_with_both,
+                "segments_total": seg_total,
+            }
+        )
     return rows
 
 
 def main() -> None:
-    data = Path(sys.argv[1] if len(sys.argv) > 1 else "../data").resolve()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("data", nargs="?", type=Path, default=Path("../data"))
+    parser.add_argument("-o", type=Path)
+    args = parser.parse_args()
+    data = args.data.resolve()
     rows = inventory_apnea(data) + inventory_mimic(data)
+    if not rows:
+        parser.error(f"Нет записей в {data}")
     fields = [
-        "db", "record", "duration_h", "fs_hz", "n_segments", "signals",
-        "has_ecg", "has_ppg", "has_resp_spo2", "has_apn_ann", "has_qrs_ann",
-        "segments_with_ecg_and_ppg", "segments_total",
+        "db",
+        "record",
+        "duration_h",
+        "fs_hz",
+        "n_segments",
+        "signals",
+        "has_ecg",
+        "has_ppg",
+        "has_resp_spo2",
+        "has_apn_ann",
+        "has_qrs_ann",
+        "segments_with_ecg_and_ppg",
+        "segments_total",
     ]
-    w = csv.DictWriter(sys.stdout, fieldnames=fields, extrasaction="ignore")
-    w.writeheader()
-    for r in rows:
-        w.writerow(r)
+
+    def write(stream):
+        w = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+
+    if args.o:
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=args.o.parent, delete=False, newline=""
+        ) as out:
+            write(out)
+        Path(out.name).replace(args.o)
+    else:
+        write(sys.stdout)
     print(f"records: {len(rows)}", file=sys.stderr)
 
 

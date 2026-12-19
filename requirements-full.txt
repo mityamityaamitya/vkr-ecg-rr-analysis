@@ -1,0 +1,4 @@
+-r requirements.txt
+wfdb>=4.2
+pandas>=2.2
+neurokit2>=0.2.12
