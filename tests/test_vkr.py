@@ -200,3 +200,15 @@ def test_official_size_conflict(tmp_path):
         "source_conflict: size"
     )
     assert d.read_bytes().endswith(b"extra")
+
+
+def test_rejection_reason():
+    from vkr.rejection import assess, decision
+
+    x, peaks = artificial(125, 30)
+    p = peaks[3]
+    x[p - 15 : p + 15] *= 0.05
+    sc, reasons = assess(x, peaks, 125, False)
+    assert decision(2, sc, reasons, 0.65) == "right_amplitude"
+    assert decision(3, sc, reasons, 0.65) == "left_amplitude"
+    assert decision(4, sc, reasons, 0.65) == "accept"

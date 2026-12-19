@@ -4,17 +4,19 @@ from scipy import signal
 from .visualization import filtered
 
 
-def scores(x: np.ndarray, peaks: np.ndarray, fs: int, ppg_ok: bool):
+def assess(x: np.ndarray, peaks: np.ndarray, fs: int, ppg_ok: bool):
     """Сходство с медианным комплексом, локальная ВЧ составляющая и задержка PPG."""
     r = int(0.12 * fs)
     values = np.zeros(len(peaks))
+    reasons = np.full(len(peaks), "incomplete", dtype="<U32")
     inside = np.flatnonzero((peaks >= r) & (peaks < len(x) - r))
     beats = x[peaks[inside, None] + np.arange(-r, r), 0]
     good = np.isfinite(beats).all(1)
     inside = inside[good]
     beats = beats[good]
     if len(beats) < 3:
-        return values
+        reasons[inside] = "too_few_beats"
+        return values, reasons
     beats -= beats.mean(1, keepdims=True)
     template = np.median(beats, axis=0)
     corr = (
@@ -25,11 +27,14 @@ def scores(x: np.ndarray, peaks: np.ndarray, fs: int, ppg_ok: bool):
     rough = np.std(np.diff(beats, n=2), axis=1) / (beats.std(1) + 1e-12)
     amplitude = beats.std(1)
     ratio = amplitude / (np.median(amplitude) + 1e-12)
-    values[inside] = (
-        np.clip(corr, 0, 1)
-        * np.clip(1.2 - 0.45 * rough, 0, 1)
-        * np.minimum.reduce([np.ones_like(ratio), ratio * 3, 3 / (ratio + 1e-12)])
-    )
+    shape = np.clip(corr, 0, 1)
+    smooth = np.clip(1.2 - 0.45 * rough, 0, 1)
+    scale = np.minimum.reduce([np.ones_like(ratio), ratio * 3, 3 / (ratio + 1e-12)])
+    values[inside] = shape * smooth * scale
+    factors = np.stack([shape, smooth, scale])
+    reasons[inside] = np.array(["template", "roughness", "amplitude"])[
+        factors.argmin(0)
+    ]
     if x.shape[1] > 1 and ppg_ok:
         y = filtered(x[:, 1], fs, [0.5, 6])
         pulses = signal.find_peaks(y, distance=0.30 * fs, prominence=0.45 * np.std(y))[
@@ -42,5 +47,19 @@ def scores(x: np.ndarray, peaks: np.ndarray, fs: int, ppg_ok: bool):
             ) / fs
             valid = delay[delay < 0.6]
             if len(valid) >= len(peaks) * 0.6:
-                values[abs(delay - np.median(valid)) > 0.12] *= 0.85
-    return values
+                late = abs(delay - np.median(valid)) > 0.12
+                values[late] *= 0.85
+                reasons[late] = np.char.add(reasons[late], "+pulse_delay")
+    return values, reasons
+
+
+def scores(x: np.ndarray, peaks: np.ndarray, fs: int, ppg_ok: bool) -> np.ndarray:
+    return assess(x, peaks, fs, ppg_ok)[0]
+
+
+def decision(i: int, sc: np.ndarray, reasons: np.ndarray, threshold: float) -> str:
+    """Для отказа указывает слабейший пик и фактор с наименьшим множителем."""
+    j = i if sc[i] <= sc[i + 1] else i + 1
+    if sc[j] >= threshold:
+        return "accept"
+    return ("left_" if i == j else "right_") + str(reasons[j])

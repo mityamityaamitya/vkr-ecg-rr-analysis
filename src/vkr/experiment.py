@@ -14,7 +14,7 @@ from .detection import METHODS, artificial, detect, intervals, nk_quality
 from .evaluation import evaluate
 from .noise import variants
 from .quality import group, quality
-from .rejection import scores
+from .rejection import assess, decision, scores
 from .visualization import plot
 
 
@@ -66,7 +66,7 @@ def blocks(job):
                 if join:
                     peaks = np.r_[last - a, peaks]
                 prev[method] = int(peaks[-1]) + a
-                sc = scores(x, peaks, fs, False)
+                sc, reasons = assess(x, peaks, fs, False)
                 ix, rr = intervals(peaks, x[:, 0], fs)
                 durations = dict(zip(ix + 1, rr))
                 for j in range(int(join), len(peaks)):
@@ -77,7 +77,7 @@ def blocks(job):
                             s["offset"] + a + peaks[j],
                             durations.get(j, ""),
                             round(value, 4) if j in durations else "",
-                            ("accept" if value >= c["threshold"] else "shape_or_noise")
+                            decision(j - 1, sc, reasons, c["threshold"])
                             if j in durations
                             else "start_or_gap",
                         ]
@@ -164,7 +164,7 @@ def compare(s, c, start, kind, out, draw=False):
             pred = peaks[(peaks >= 0) & (peaks < w)]
             if not details:
                 baseline[method] = pred
-            sc = scores(y, pred, fs, ppg_ok)
+            sc, reasons = assess(y, pred, fs, ppg_ok)
             ix, rr = intervals(pred, y[:, 0], fs)
             confidence = np.minimum(sc[ix], sc[ix + 1])
             info = dict(**tag, method=method)
@@ -176,7 +176,7 @@ def compare(s, c, start, kind, out, draw=False):
                         end=origin + pred[i + 1],
                         rr_ms=d,
                         score=v,
-                        decision="accept" if v >= c["threshold"] else "shape_or_noise",
+                        decision=decision(i, sc, reasons, c["threshold"]),
                     )
                 )
             if truth is not None:

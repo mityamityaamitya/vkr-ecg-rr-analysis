@@ -65,16 +65,16 @@ def nk_quality(x: np.ndarray, fs: int):
     for i, name in enumerate(["ecg", "ppg"][: x.shape[1]]):
         try:
             func = nk.ecg_quality if not i else nk.ppg_quality
-            out[name] = float(
-                np.nanmean(
-                    func(
-                        x[:, i],
-                        sampling_rate=fs,
-                        method="averageQRS" if not i else "templatematch",
-                    )
+            values = np.asarray(
+                func(
+                    x[:, i],
+                    sampling_rate=fs,
+                    method="averageQRS" if not i else "templatematch",
                 )
             )
+            out[name] = float(np.nanmean(values)) if np.isfinite(values).any() else None
         except (ValueError, IndexError, TypeError, ZeroDivisionError) as e:
+            out[name] = None
             logging.warning("%s", e)
     return out
 
