@@ -16,7 +16,8 @@ outputs/
 *.npy
 *.npz
 
-results/
+/results/
+!docs/results/*.png
 .mpl/
 .*_cache/
 *.dat
