@@ -26,6 +26,41 @@ mypy src
 
 `pyproject.toml` описывает зависимости, `uv.lock` закрепляет локальный индекс `results/wheels`. В Git этих пакетов нет. В чистом клоне с доступом к PyPI замените строку синхронизации установкой `uv venv --python 3.14.3 && uv pip install -r requirements-full.txt`. Сетевую установку из терминала не удалось проверить из-за ограничений DNS. Старый `requirements.txt` относится только к предварительному эксперименту SciPy.
 
+## Версия 2 (v2)
+
+Новый браковщик RR и финальные прогоны лежат в `results/v2/20261219-v2/`. Baseline — режим `legacy`, candidate — режим `v2`; манифесты пишутся по этапам: `results/v2/20261219-v2/baseline/manifest.json`, `results/v2/20261219-v2/candidate/manifest.json` и сводный `results/v2/20261219-v2/manifest.json`. Отчёт — [docs/experiment-report-v2.md](docs/experiment-report-v2.md), методика — [docs/experiment-methods-v2.md](docs/experiment-methods-v2.md), передача — [docs/v2-handoff.md](docs/v2-handoff.md), компактные агрегаты — [docs/results/v2/20261219-v2/report/summary.md](docs/results/v2/20261219-v2/report/summary.md).
+
+```bash
+export PYTHONPATH=src MPLCONFIGDIR="$PWD/.mpl"
+source .venv/bin/activate
+
+# Финальные прогоны baseline (legacy) и candidate (v2)
+python -m vkr pilot --config configs/v2.json --results-dir results/v2/20261219-v2 --run-id 20261219-v2 --workers 8 --rejection-mode legacy
+python -m vkr pilot --config configs/v2.json --results-dir results/v2/20261219-v2 --run-id 20261219-v2 --workers 8 --rejection-mode v2
+python -m vkr batch --config configs/v2.json --results-dir results/v2/20261219-v2 --run-id 20261219-v2 --workers 8 --rejection-mode legacy
+python -m vkr batch --config configs/v2.json --results-dir results/v2/20261219-v2 --run-id 20261219-v2 --workers 8 --rejection-mode v2
+
+# Проверка сохранённых результатов
+python scripts/validate_results.py --results-dir results/v2/20261219-v2/baseline
+python scripts/validate_results.py --results-dir results/v2/20261219-v2/candidate
+
+# Отдельные расчёты v2
+python scripts/reproduce_cases.py
+python scripts/sample_windows.py --config configs/v2.json --out results/v2/20261219-v2/noise/windows.csv
+python scripts/evaluate_synthetic.py --config configs/v2.json
+python scripts/evaluate_apnea.py --config configs/v2.json --tables results/v2/20261219-v2/baseline/tables
+python scripts/evaluate_mimic.py --config configs/v2.json --windows results/v2/20261219-v2/noise/windows.csv --segments results/v2/20261219-v2/baseline/tables/segments.csv
+python scripts/select_threshold.py --config configs/v2.json
+python scripts/evaluate_ppg.py --config configs/v2.json --windows results/v2/20261219-v2/noise/windows.csv --segments results/v2/20261219-v2/baseline/tables/segments.csv
+python scripts/evaluate_long_mimic.py --config configs/v2.json --segments results/v2/20261219-v2/baseline/tables/segments.csv --records results/v2/20261219-v2/baseline/tables/records.csv --batch results/v2/20261219-v2/baseline/tables/batch
+python scripts/review_set.py build
+python scripts/review_set.py validate
+python scripts/review_set.py resolve
+python scripts/review_set.py evaluate
+```
+
+Параметры v2 и единицы измерения — в `configs/v2.json` и `docs/v2-spec.md`; порог `accept_threshold=0.75` заморожен в `results/v2/20261219-v2/ppg/frozen_params.json`. Сырые волны и данные пациентов в `docs/` не публикуются.
+
 ## Ремонт и проверка
 
 `python -m vkr repair` использует сохранённую выборку официальных SHA-256 из `configs/physionet.sha256`. Загрузка из PhysioNet нужна при отсутствии манифеста или файлов либо при повреждении локальной копии. При наличии загрузок на диске используйте `python -m vkr repair --from-dir "$HOME/Downloads"`. В каталоге ожидаются файлы .dat без вложенных папок и по возможности SHA256SUMS.txt. Исправные сегменты остаются на месте. Проверенная замена повреждённого файла создаёт резервную копию. Сегмент 3238451_0005 имеет противоречивые метаданные даже на сервере и исключается без обрезки.

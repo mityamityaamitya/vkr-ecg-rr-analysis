@@ -1,0 +1,17 @@
+split,patient,method,transition,change_type,n_changes,n_segments,n_records
+dev,p000107,neurokit,accept->review,restrict,9956,66,3
+dev,p000107,neurokit,review->reject,relabel,5,4,2
+dev,p000107,xqrs,accept->review,restrict,9847,64,3
+dev,p000107,xqrs,review->reject,relabel,4,4,2
+test,p000052,neurokit,accept->review,restrict,4694,6,1
+test,p000052,neurokit,review->reject,relabel,21,5,1
+test,p000052,xqrs,accept->review,restrict,4564,6,1
+test,p000052,xqrs,review->reject,relabel,7,3,1
+test,p000109,neurokit,accept->review,restrict,112841,49,4
+test,p000109,neurokit,review->reject,relabel,37,19,4
+test,p000109,xqrs,accept->review,restrict,111662,48,4
+test,p000109,xqrs,review->reject,relabel,20,16,4
+test,p044083,neurokit,accept->review,restrict,34524,90,2
+test,p044083,neurokit,review->reject,relabel,14,8,2
+test,p044083,xqrs,accept->review,restrict,34477,88,2
+test,p044083,xqrs,review->reject,relabel,5,4,1

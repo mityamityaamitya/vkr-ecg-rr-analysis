@@ -1,0 +1,15 @@
+{
+  "config": "./configs/v2.json",
+  "records": 10,
+  "segments": 682,
+  "segments_processed": 306,
+  "segments_skipped": 376,
+  "chunk_s": 600,
+  "context_s": 5,
+  "elapsed_s": 147.8248329999915,
+  "workers": 8,
+  "changes": 322678,
+  "note": "Истинной разметки RR на длинных записях MIMIC нет; сравнение показывает изменения решений v2_ecg -> v2_ppg на одних пиках.",
+  "skipped_note": "Пропущенные сегменты — с пустым потоком пиков (нет найденных ударов), интервалов для сравнения в них нет.",
+  "review_note": "review не считается выданным: issued = accept, proposed = все интервалы."
+}

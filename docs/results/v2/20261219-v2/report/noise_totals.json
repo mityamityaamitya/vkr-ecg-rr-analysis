@@ -1,0 +1,27 @@
+{
+  "windows_scanned": 53922,
+  "selected": 447,
+  "deficit": 3,
+  "by_category": {
+    "clean": {
+      "found": 36432,
+      "selected": 300,
+      "deficit": 0
+    },
+    "noisy": {
+      "found": 8051,
+      "selected": 147,
+      "deficit": 3
+    },
+    "uncertain": {
+      "found": 259,
+      "selected": 0,
+      "deficit": 0
+    },
+    "unusable": {
+      "found": 9180,
+      "selected": 0,
+      "deficit": 0
+    }
+  }
+}

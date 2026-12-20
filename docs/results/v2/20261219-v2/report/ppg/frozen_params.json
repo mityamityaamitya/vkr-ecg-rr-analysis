@@ -1,0 +1,19 @@
+{
+  "config": "configs/v2.json",
+  "config_sha256": "3a4c9fb12d65612f6af9ca592a548ae080d4bb011b0ff5208567cd4884e97393",
+  "threshold": 0.75,
+  "criterion": "results/v2/20261219-v2/ppg/threshold_criterion.json",
+  "criterion_met": true,
+  "git_head": "57ef8552fcce4bf4e6b11504ac6e57f83f38fbaf",
+  "timestamp": "2026-12-19T12:15:19.144124+00:00",
+  "grid": [
+    0.35,
+    0.5,
+    0.65,
+    0.75,
+    0.85,
+    0.95
+  ],
+  "selected_errors": 1505,
+  "selected_coverage": 0.8613861386138614
+}

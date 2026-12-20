@@ -1,0 +1,7 @@
+method,transition,change_type,change_correct,n_changes,n_windows,n_records
+neurokit,accept->review,restrict,False,114052,409,10
+neurokit,accept->review,restrict,True,614,94,10
+neurokit,review->reject,relabel,none,856,255,10
+xqrs,accept->review,restrict,False,115446,408,10
+xqrs,accept->review,restrict,True,1593,144,10
+xqrs,review->reject,relabel,none,510,178,10

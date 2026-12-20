@@ -1,0 +1,253 @@
+{
+  "captured_at": "2026-12-19T11:02:32.018095+00:00",
+  "note": "Исходное состояние до изменений этапа 0; docs/results/checksums.sha256 не обновлялся.",
+  "git": {
+    "head": "57ef8552fcce4bf4e6b11504ac6e57f83f38fbaf",
+    "head_short": "57ef855",
+    "branch": "main",
+    "status_porcelain": [
+      "?? docs/todo-audit.md",
+      "?? docs/v2-spec.md"
+    ]
+  },
+  "environment": {
+    "platform": "macOS-26.7-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "python_executable": "./.venv/bin/python",
+    "venv": "./.venv",
+    "cwd": ".",
+    "pythonpath": "src",
+    "mplconfigdir": "./.mpl",
+    "disk_free_bytes": 167424647168,
+    "disk_free_human": "155.9G"
+  },
+  "versions": {
+    "python": "3.14.3",
+    "uv": "uv 0.10.4 (079e3fd05 2026-02-17)",
+    "wfdb": "4.3.1",
+    "neurokit2": "0.3.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "pandas": "3.1.2",
+    "matplotlib": "3.11.2",
+    "pytest": "9.0.2",
+    "ruff": "0.15.2",
+    "mypy": "1.19.1"
+  },
+  "seed": 20261219,
+  "config": {
+    "seed": 20261219,
+    "pilot": "3805787_0212",
+    "development": "p000107",
+    "channels": [
+      "II",
+      "PLETH"
+    ],
+    "rates": [
+      100,
+      125
+    ],
+    "seconds": 30,
+    "bands": [
+      [
+        0.5,
+        35
+      ],
+      [
+        0.4,
+        8
+      ]
+    ],
+    "hf": [
+      35,
+      10
+    ],
+    "flat": 0.35,
+    "rail": 0.08,
+    "drift": 0.55,
+    "high": 0.18,
+    "similarity": 0.65,
+    "threshold": 0.65,
+    "tolerance_ms": 100,
+    "levels": [
+      0.25,
+      0.55,
+      0.85
+    ],
+    "sources": 3,
+    "context_s": 5
+  },
+  "config_sha256": "0ed261494cf4087b07f83f507382299b227c3032e6c6d2298b6a2643c142f8f9",
+  "data_volume": {
+    "mimic_records": 15,
+    "mimic_eligible_records": 10,
+    "mimic_segments": 1133,
+    "mimic_segment_status": {
+      "layout": 15,
+      "partial": 165,
+      "ok": 555,
+      "size 38713750/38691200": 1,
+      "channels": 121,
+      "gap": 276
+    },
+    "apnea_records": 70,
+    "pilot_windows": 1789,
+    "batch_windows": 122759,
+    "batch_windows_mimic": 53941,
+    "batch_windows_apnea": 68818,
+    "inventory_rows": 85,
+    "data_dir": {
+      "path": "../data",
+      "bytes": 2949410824,
+      "files": 2139,
+      "human": "2.7G"
+    },
+    "results_dir": {
+      "path": "results",
+      "bytes": 483453591,
+      "files": 2789,
+      "human": "461.1M"
+    },
+    "results_tables": {
+      "path": "results/tables",
+      "bytes": 140060848,
+      "files": 1141,
+      "human": "133.6M"
+    },
+    "results_figures": {
+      "path": "results/figures",
+      "bytes": 11026107,
+      "files": 69,
+      "human": "10.5M"
+    },
+    "results_signals": {
+      "path": "results/signals",
+      "bytes": 80536703,
+      "files": 245,
+      "human": "76.8M"
+    }
+  },
+  "checksums": {
+    "file": "docs/results/checksums.sha256",
+    "checked": 20,
+    "ok": 20,
+    "failed": 0,
+    "all_ok": true,
+    "results": {
+      "results/tables/batch_curves.csv": "OK",
+      "results/tables/batch_groups.csv": "OK",
+      "results/tables/batch_masks.csv": "OK",
+      "results/tables/batch_metrics.csv": "OK",
+      "results/tables/batch_nk.csv": "OK",
+      "results/tables/batch_overall.csv": "OK",
+      "results/tables/batch_peaks.csv": "OK",
+      "results/tables/batch_review.csv": "OK",
+      "results/tables/batch_rr.csv": "OK",
+      "results/tables/batch_summary.csv": "OK",
+      "results/tables/pilot_curves.csv": "OK",
+      "results/tables/pilot_groups.csv": "OK",
+      "results/tables/pilot_masks.csv": "OK",
+      "results/tables/pilot_metrics.csv": "OK",
+      "results/tables/pilot_nk.csv": "OK",
+      "results/tables/pilot_overall.csv": "OK",
+      "results/tables/pilot_peaks.csv": "OK",
+      "results/tables/pilot_review.csv": "OK",
+      "results/tables/pilot_rr.csv": "OK",
+      "results/tables/pilot_summary.csv": "OK"
+    },
+    "command": {
+      "command": "shasum -a 256 -c docs/results/checksums.sha256",
+      "returncode": 0,
+      "stdout": "results/tables/batch_curves.csv: OK\nresults/tables/batch_groups.csv: OK\nresults/tables/batch_masks.csv: OK\nresults/tables/batch_metrics.csv: OK\nresults/tables/batch_nk.csv: OK\nresults/tables/batch_overall.csv: OK\nresults/tables/batch_peaks.csv: OK\nresults/tables/batch_review.csv: OK\nresults/tables/batch_rr.csv: OK\nresults/tables/batch_summary.csv: OK\nresults/tables/pilot_curves.csv: OK\nresults/tables/pilot_groups.csv: OK\nresults/tables/pilot_masks.csv: OK\nresults/tables/pilot_metrics.csv: OK\nresults/tables/pilot_nk.csv: OK\nresults/tables/pilot_overall.csv: OK\nresults/tables/pilot_peaks.csv: OK\nresults/tables/pilot_review.csv: OK\nresults/tables/pilot_rr.csv: OK\nresults/tables/pilot_summary.csv: OK",
+      "stderr": ""
+    }
+  },
+  "validate_results": {
+    "command": "./.venv/bin/python scripts/validate_results.py",
+    "returncode": 0,
+    "stdout": "pilot RR 12695 принято 10274\nbatch RR 267613 принято 166976\n{('xqrs', 'peaks'): 4815922, ('xqrs', 'rr'): 4814518, ('xqrs', 'accepted'): 3181787, ('neurokit', 'peaks'): 4612328, ('neurokit', 'rr'): 4610960, ('neurokit', 'accepted'): 3987731}",
+    "stderr": ""
+  },
+  "checks": {
+    "pytest": {
+      "command": "pytest -q",
+      "returncode": 0,
+      "stdout": "..................                                                       [100%]\n=============================== warnings summary ===============================\n.venv/lib/python3.14/site-packages/wfdb/io/annotation.py:3062\n  ./.venv/lib/python3.14/site-packages/wfdb/io/annotation.py:3062: Pandas4Warning: The inplace keyword in DataFrame.set_index is deprecated and will be removed in a future version (PDEP-8).\n  See https://pandas.pydata.org/docs/dev/whatsnew/v3.1.0.html#deprecation-inplace for more details.\n    ann_class_table.set_index(\n\n.venv/lib/python3.14/site-packages/wfdb/io/annotation.py:3232\n  ./.venv/lib/python3.14/site-packages/wfdb/io/annotation.py:3232: Pandas4Warning: The inplace keyword in DataFrame.set_index is deprecated and will be removed in a future version (PDEP-8).\n  See https://pandas.pydata.org/docs/dev/whatsnew/v3.1.0.html#deprecation-inplace for more details.\n    ann_label_table.set_index(ann_label_table[\"label_store\"].values, inplace=True)\n\ntests/test_vkr.py::test_full_data\n  ./.venv/lib/python3.14/site-packages/wfdb/io/annotation.py:1472: Pandas4Warning: The inplace keyword in DataFrame.set_index is deprecated and will be removed in a future version (PDEP-8).\n  See https://pandas.pydata.org/docs/dev/whatsnew/v3.1.0.html#deprecation-inplace for more details.\n    label_map.set_index(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n18 passed, 3 warnings in 2.31s",
+      "stderr": ""
+    },
+    "ruff_check": {
+      "command": "ruff check",
+      "returncode": 0,
+      "stdout": "All checks passed!",
+      "stderr": ""
+    },
+    "ruff_format_check": {
+      "command": "ruff format --check",
+      "returncode": 0,
+      "stdout": "15 files already formatted",
+      "stderr": ""
+    },
+    "mypy": {
+      "command": "mypy src",
+      "returncode": 0,
+      "stdout": "Success: no issues found in 11 source files",
+      "stderr": ""
+    }
+  },
+  "apnea_ecg_full_table": {
+    "source": "docs/experiment-methods.md",
+    "reference_intervals": 2270372,
+    "rows": {
+      "neurokit_after": {
+        "method": "neurokit",
+        "stage": "after",
+        "reference_intervals": 2270372,
+        "issued_rr": 1749289,
+        "matched_rr": 1731648,
+        "abs_diff_sum_ms": 5992190,
+        "over50_ms": 1413,
+        "coverage": 0.7627155373656828,
+        "mae_ms": 3.460397263185128,
+        "over50_fraction": 0.0008159856968621798
+      },
+      "neurokit_before": {
+        "method": "neurokit",
+        "stage": "before",
+        "reference_intervals": 2270372,
+        "issued_rr": 2307865,
+        "matched_rr": 2219759,
+        "abs_diff_sum_ms": 8900040,
+        "over50_ms": 9708,
+        "coverage": 0.977707177502189,
+        "mae_ms": 4.009462288473658,
+        "over50_fraction": 0.004373447748156444
+      },
+      "xqrs_after": {
+        "method": "xqrs",
+        "stage": "after",
+        "reference_intervals": 2270372,
+        "issued_rr": 891293,
+        "matched_rr": 828498,
+        "abs_diff_sum_ms": 2451610,
+        "over50_ms": 635,
+        "coverage": 0.36491729108709936,
+        "mae_ms": 2.9591018928229156,
+        "over50_fraction": 0.0007664472334272382
+      },
+      "xqrs_before": {
+        "method": "xqrs",
+        "stage": "before",
+        "reference_intervals": 2270372,
+        "issued_rr": 2434939,
+        "matched_rr": 2065480,
+        "abs_diff_sum_ms": 48403800,
+        "over50_ms": 489670,
+        "coverage": 0.9097539962614056,
+        "mae_ms": 23.434649572980614,
+        "over50_fraction": 0.237073222689157
+      }
+    },
+    "matches_docs": true
+  },
+  "discrepancies": []
+}

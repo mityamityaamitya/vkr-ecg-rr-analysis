@@ -3,7 +3,8 @@
 import csv
 from collections import Counter, defaultdict
 
-from .data import F, T, table
+from . import data
+from .data import table
 from .evaluation import div
 from .visualization import plt
 
@@ -16,6 +17,7 @@ def aggregate(rows, keys):
             field
         ) in "tp fp fn accepted matched proposed reference absolute_ms bad".split():
             acc[field] += float(r[field])
+        acc["review"] += float(r.get("review", 0))
         acc["windows"] += 1
     for k, a in sorted(groups.items()):
         tp, fp, fn = a["tp"], a["fp"], a["fn"]
@@ -31,13 +33,14 @@ def aggregate(rows, keys):
                 over50=div(a["bad"], m),
                 coverage=div(m, a["reference"]),
                 retained=div(n, a["proposed"]),
+                review_share=div(a["review"], a["proposed"]),
                 wrong=div(n - m + a["bad"], n) if "known" in k else None,
             )
         )
 
 
 def report(mode: str):
-    with (T / f"{mode}_metrics.csv").open() as f:
+    with (data.T / f"{mode}_metrics.csv").open() as f:
         rows = list(csv.DictReader(f))
     keys = ["reference_type", "method", "cut"]
     for r in rows:
@@ -94,5 +97,5 @@ def report(mode: str):
         axes[0, 0].legend(title="Уровень", fontsize=8)
         fig.suptitle(f"{method}  •  оба канала  •  ориентир — исходные детекции")
         fig.tight_layout()
-        fig.savefig(F / f"{mode}_{method}.png", dpi=120)
+        fig.savefig(data.F / f"{mode}_{method}.png", dpi=120)
         plt.close(fig)

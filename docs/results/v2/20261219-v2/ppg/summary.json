@@ -1,0 +1,127 @@
+{
+  "config": "./configs/v2.json",
+  "windows_total": 447,
+  "windows_processed": 447,
+  "scenarios_per_window": 154,
+  "elapsed_s": 282.62182391599345,
+  "workers": 8,
+  "reference_type": "own_clean",
+  "reference_note": "Сравнение с собственными исходными пиками детектора (own_clean): измеряет изменения относительно себя, а не истинную точность.",
+  "ppg_only_excluded_from_overall": true,
+  "dependence_note": "Варианты одного окна зависимы; в таблицах есть n_windows и среднее по окнам/записям, а также суммы по интервалам.",
+  "identity": {
+    "ppg_vs_clean": {
+      "checks": 22797,
+      "ecg_equal": 22797,
+      "peaks_equal": 22797,
+      "mismatches": 0
+    },
+    "both_vs_ecg": {
+      "checks": 22797,
+      "ecg_equal": 22797,
+      "peaks_equal": 22797,
+      "mismatches": 0
+    }
+  },
+  "frozen": {
+    "config": "configs/v2.json",
+    "config_sha256": "3a4c9fb12d65612f6af9ca592a548ae080d4bb011b0ff5208567cd4884e97393",
+    "threshold": 0.75,
+    "criterion": "results/v2/20261219-v2/ppg/threshold_criterion.json",
+    "criterion_met": true,
+    "git_head": "57ef8552fcce4bf4e6b11504ac6e57f83f38fbaf",
+    "timestamp": "2026-12-19T12:15:19.144124+00:00",
+    "grid": [
+      0.35,
+      0.5,
+      0.65,
+      0.75,
+      0.85,
+      0.95
+    ],
+    "selected_errors": 1505,
+    "selected_coverage": 0.8613861386138614
+  },
+  "key_numbers": {
+    "neurokit/legacy": {
+      "issued": 1533151,
+      "matched": 1514270,
+      "reference": 1909826,
+      "coverage": "0.7929",
+      "mae": "0.4867",
+      "over50": "0.0001",
+      "unmatched_accepted": 18881,
+      "review_share": "0.0000"
+    },
+    "neurokit/no_rejection": {
+      "issued": 1793726,
+      "matched": 1725454,
+      "reference": 1909826,
+      "coverage": "0.9035",
+      "mae": "1.0241",
+      "over50": "0.0022",
+      "unmatched_accepted": 68272,
+      "review_share": "0.0000"
+    },
+    "neurokit/v2_ecg": {
+      "issued": 1339750,
+      "matched": 1337048,
+      "reference": 1909826,
+      "coverage": "0.7001",
+      "mae": "0.3822",
+      "over50": "0.0000",
+      "unmatched_accepted": 2702,
+      "review_share": "0.2187"
+    },
+    "neurokit/v2_ppg": {
+      "issued": 1269617,
+      "matched": 1267525,
+      "reference": 1909826,
+      "coverage": "0.6637",
+      "mae": "0.3670",
+      "over50": "0.0000",
+      "unmatched_accepted": 2092,
+      "review_share": "0.2573"
+    },
+    "xqrs/legacy": {
+      "issued": 1576115,
+      "matched": 1531699,
+      "reference": 2003968,
+      "coverage": "0.7643",
+      "mae": "0.2354",
+      "over50": "0.0005",
+      "unmatched_accepted": 44416,
+      "review_share": "0.0000"
+    },
+    "xqrs/no_rejection": {
+      "issued": 1897446,
+      "matched": 1778634,
+      "reference": 2003968,
+      "coverage": "0.8876",
+      "mae": "1.3654",
+      "over50": "0.0118",
+      "unmatched_accepted": 118812,
+      "review_share": "0.0000"
+    },
+    "xqrs/v2_ecg": {
+      "issued": 1387248,
+      "matched": 1369216,
+      "reference": 2003968,
+      "coverage": "0.6833",
+      "mae": "0.1800",
+      "over50": "0.0004",
+      "unmatched_accepted": 18032,
+      "review_share": "0.2445"
+    },
+    "xqrs/v2_ppg": {
+      "issued": 1315418,
+      "matched": 1298874,
+      "reference": 2003968,
+      "coverage": "0.6482",
+      "mae": "0.1747",
+      "over50": "0.0003",
+      "unmatched_accepted": 16544,
+      "review_share": "0.2821"
+    }
+  }
+}

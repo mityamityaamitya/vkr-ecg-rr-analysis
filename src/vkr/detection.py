@@ -4,15 +4,18 @@ import numpy as np
 from scipy import signal
 
 from .data import runs, wfdb
-from .visualization import filtered
+from .signal_processing import filtered
+from .structures import Peak
 
 try:
     import neurokit2 as nk
 except ImportError:
     nk = None
-METHODS = ["xqrs"] if wfdb else ["energy", "prominence"]
-if nk:
-    METHODS.append("neurokit")
+
+# Явный список запрошенных методов. Альтернативы energy/prominence
+# запускаются только по явному имени; отсутствие зависимости у xqrs/neurokit
+# даёт понятную ошибку, а не молчаливую подмену.
+METHODS = ["xqrs", "neurokit"]
 
 
 def detect(x: np.ndarray, fs: int, method: str) -> np.ndarray:
@@ -23,10 +26,20 @@ def detect(x: np.ndarray, fs: int, method: str) -> np.ndarray:
         if len(z) < fs * 2 or np.ptp(z) == 0:
             continue
         if method == "xqrs":
+            if wfdb is None:
+                raise ImportError(
+                    "Детектор xqrs требует пакет wfdb; установите wfdb "
+                    "или явно выберите energy/prominence"
+                )
             from wfdb.processing import xqrs_detect
 
             peaks = xqrs_detect(z, fs, verbose=False)
         elif method == "neurokit":
+            if nk is None:
+                raise ImportError(
+                    "Детектор neurokit требует пакет neurokit2; установите neurokit2 "
+                    "или явно выберите energy/prominence"
+                )
             clean = nk.ecg_clean(z, sampling_rate=fs, method="neurokit")
             _, info = nk.ecg_peaks(
                 clean, sampling_rate=fs, method="neurokit", correct_artifacts=False
@@ -58,9 +71,14 @@ def detect(x: np.ndarray, fs: int, method: str) -> np.ndarray:
     return np.asarray(ans, dtype=int)
 
 
+def detect_peaks(x: np.ndarray, fs: int, method: str) -> list[Peak]:
+    """Типизированная обёртка над detect для границ новых модулей."""
+    return [Peak(sample=int(p), method=method) for p in detect(x, fs, method)]
+
+
 def nk_quality(x: np.ndarray, fs: int):
-    if not nk:
-        return {}
+    if nk is None:
+        raise ImportError("nk_quality требует пакет neurokit2; установите neurokit2")
     out = {}
     for i, name in enumerate(["ecg", "ppg"][: x.shape[1]]):
         try:

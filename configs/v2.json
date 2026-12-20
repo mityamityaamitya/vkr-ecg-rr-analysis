@@ -1,0 +1,188 @@
+{
+  "seed": 20261219,
+  "pilot": "3805787_0212",
+  "development": "p000107",
+  "groups": {
+    "dev": [
+      "p000107"
+    ],
+    "test": [
+      "p000052",
+      "p000109",
+      "p044083"
+    ]
+  },
+  "regression_examples": [
+    "3346682_0003",
+    "3034224_0060",
+    "x30"
+  ],
+  "channels": [
+    "II",
+    "PLETH"
+  ],
+  "rates": [
+    100,
+    125
+  ],
+  "seconds": 30,
+  "bands": [
+    [
+      0.5,
+      35
+    ],
+    [
+      0.4,
+      8
+    ]
+  ],
+  "hf": [
+    35,
+    10
+  ],
+  "flat": 0.35,
+  "rail": 0.08,
+  "drift": 0.55,
+  "high": 0.18,
+  "similarity": 0.65,
+  "threshold": 0.65,
+  "tolerance_ms": 100,
+  "levels": [
+    0.25,
+    0.55,
+    0.85
+  ],
+  "sources": 3,
+  "context_s": 5,
+  "sampling": {
+    "window_s": 30,
+    "thirds": 3,
+    "clean_per_third": 10,
+    "noisy_per_third": 5,
+    "chunk_windows": 20
+  },
+  "noise_v2": {
+    "contact_variants": [
+      "dropout",
+      "flat",
+      "near_constant",
+      "saturation",
+      "step",
+      "partial"
+    ],
+    "motion_variants": [
+      "center",
+      "early",
+      "late",
+      "high_freq",
+      "long_burst",
+      "edge"
+    ],
+    "breathing_variants": [
+      "base",
+      "fast",
+      "phase"
+    ],
+    "weak_variants": [
+      "attenuation",
+      "snr"
+    ],
+    "weak_snr_db": [
+      12.0,
+      6.0,
+      0.0
+    ],
+    "near_constant_noise": 0.01,
+    "saturation_percentiles": [
+      10.0,
+      90.0
+    ],
+    "step_scale": 3.0,
+    "partial_period_s": 0.8,
+    "partial_drop_fraction": [
+      0.1,
+      0.5
+    ],
+    "motion_freqs": {
+      "center": 2.2,
+      "early": 2.2,
+      "late": 2.2,
+      "high_freq": 4.5,
+      "long_burst": 2.2,
+      "edge": 2.2
+    },
+    "motion_starts": {
+      "center": 0.3333333333333333,
+      "early": 0.05,
+      "late": 0.55,
+      "high_freq": 0.3333333333333333,
+      "long_burst": 0.3333333333333333,
+      "edge": 0.0
+    },
+    "motion_durations": {
+      "center": 0.4,
+      "early": 0.4,
+      "late": 0.4,
+      "high_freq": 0.4,
+      "long_burst": 0.6,
+      "edge": 0.15
+    },
+    "breathing_freqs": {
+      "base": 0.3,
+      "fast": 0.5,
+      "phase": 0.3
+    },
+    "breathing_phase_shift": {
+      "base": 0.0,
+      "fast": 0.0,
+      "phase": 1.5707963267948966
+    }
+  },
+  "rejection_v2": {
+    "accept_threshold": 0.75,
+    "reject_threshold": 0.35,
+    "flat_min_s": 0.5,
+    "flat_min_fraction": 0.2,
+    "near_constant_window_s": 0.2,
+    "near_constant_rel": 0.05,
+    "near_constant_min_s": 1.0,
+    "low_variability_window_s": 0.5,
+    "low_variability_rel": 0.02,
+    "low_variability_min_s": 1.0,
+    "saturation_fraction": 0.2,
+    "saturation_min_s": 0.3,
+    "neighbor_k": 5,
+    "min_neighbors": 2,
+    "near_double_low": 1.6,
+    "near_double_high": 2.4,
+    "short_rr_ratio": 0.75,
+    "short_pair_tolerance": 0.25,
+    "long_rr_min_s": 1.5,
+    "candidate_band": [
+      5.0,
+      25.0
+    ],
+    "candidate_prominence_rel": 0.25,
+    "candidate_min_distance_s": 0.25,
+    "candidate_min_score": 0.5,
+    "candidate_shape_min": 0.5,
+    "candidate_match_tol_s": 0.1,
+    "extra_peak_shape_threshold": 0.65,
+    "extra_peak_short_ratio": 0.75,
+    "ppg_band": [
+      0.5,
+      6.0
+    ],
+    "ppg_min_prominence_rel": 0.45,
+    "ppg_min_distance_s": 0.3,
+    "ppg_delay_min_s": -0.4,
+    "ppg_delay_max_s": 0.6,
+    "ppg_delay_tolerance_s": 0.15,
+    "ppg_min_beats": 3,
+    "ppg_min_assigned_fraction": 0.6,
+    "ppg_min_delay_consistency": 0.8,
+    "ppg_max_delay_mad_s": 0.06,
+    "legacy_radius_s": 0.12,
+    "edge_margin_s": 0.12
+  }
+}

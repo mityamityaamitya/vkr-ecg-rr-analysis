@@ -1,0 +1,29 @@
+{
+  "run_id": "20261219-v2",
+  "config_sha256": "165d80753a9502d674fa2e164dbd1f3c186561b21d6afb68f5de2fc9333bfab6",
+  "config_file_sha256": "3a4c9fb12d65612f6af9ca592a548ae080d4bb011b0ff5208567cd4884e97393",
+  "stages": {
+    "baseline": {
+      "manifest": "results/v2/20261219-v2/baseline/manifest.json",
+      "status": "ok",
+      "action": "batch",
+      "rejection_mode": "legacy",
+      "config_sha256": "165d80753a9502d674fa2e164dbd1f3c186561b21d6afb68f5de2fc9333bfab6",
+      "started_at": "2026-12-19T12:34:01.826193+00:00",
+      "finished_at": "2026-12-19T12:37:41.084692+00:00",
+      "results_dir": "results/v2/20261219-v2/baseline"
+    },
+    "candidate": {
+      "manifest": "results/v2/20261219-v2/candidate/manifest.json",
+      "status": "ok",
+      "action": "batch",
+      "rejection_mode": "v2",
+      "config_sha256": "165d80753a9502d674fa2e164dbd1f3c186561b21d6afb68f5de2fc9333bfab6",
+      "started_at": "2026-12-19T12:37:43.157229+00:00",
+      "finished_at": "2026-12-19T12:45:32.896237+00:00",
+      "results_dir": "results/v2/20261219-v2/candidate"
+    }
+  },
+  "last_stage": "candidate",
+  "status": "ok"
+}

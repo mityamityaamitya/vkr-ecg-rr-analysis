@@ -1,0 +1,44 @@
+{
+  "seed": 20261219,
+  "per_stratum": 4,
+  "strata": [
+    "split",
+    "category",
+    "third"
+  ],
+  "selection_rule": "стратифицированно по split/category/third; внутри страты окна выбираются по кругу из разных записей после перемешивания seed; итоговый порядок перемешан seed; window_id присвоены по порядку",
+  "n_windows": 48,
+  "stratification": {
+    "by_split_category": {
+      "dev/clean": 12,
+      "dev/noisy": 12,
+      "test/clean": 12,
+      "test/noisy": 12
+    },
+    "by_split_category_third": {
+      "dev/clean/0": 4,
+      "dev/clean/1": 4,
+      "dev/clean/2": 4,
+      "dev/noisy/0": 4,
+      "dev/noisy/1": 4,
+      "dev/noisy/2": 4,
+      "test/clean/0": 4,
+      "test/clean/1": 4,
+      "test/clean/2": 4,
+      "test/noisy/0": 4,
+      "test/noisy/1": 4,
+      "test/noisy/2": 4
+    }
+  },
+  "labels_available": false,
+  "status": "ожидает ручной разметки",
+  "paths": {
+    "windows": "results/v2/20261219-v2/evaluation/review_set/windows.csv",
+    "key": "results/v2/20261219-v2/evaluation/review_set/key.csv",
+    "signals": "results/v2/20261219-v2/evaluation/review_set/signals.npz",
+    "labels_template": "results/v2/20261219-v2/evaluation/review_set/labels_template.csv",
+    "labels_reviewer2_template": "results/v2/20261219-v2/evaluation/review_set/labels_reviewer2_template.csv",
+    "summary": "results/v2/20261219-v2/evaluation/review_set/summary.json"
+  },
+  "note": "key.csv и signals.npz хранятся только локально; в docs нет идентификаторов пациентов и волн"
+}

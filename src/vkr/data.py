@@ -17,9 +17,39 @@ except ImportError:
     wfdb = None
 
 ROOT = Path("../data/mimic3wdb-matched")
-T = Path("results/tables")
-F = Path("results/figures")
+RESULTS = Path("results")
+T = RESULTS / "tables"
+F = RESULTS / "figures"
+SIGNALS = RESULTS / "signals"
 URL = "https://physionet.org/files/mimic3wdb-matched/1.0/"
+
+
+def set_paths(results_dir: Path | str) -> Path:
+    """Задать каталог результатов; таблицы, рисунки и сигналы выводятся из него."""
+    global RESULTS, T, F, SIGNALS
+    RESULTS = Path(results_dir)
+    T = RESULTS / "tables"
+    F = RESULTS / "figures"
+    SIGNALS = RESULTS / "signals"
+    return RESULTS
+
+
+def results_dir() -> Path:
+    return T.parent
+
+
+def tables_dir() -> Path:
+    return T
+
+
+def figures_dir() -> Path:
+    return F
+
+
+def signals_dir() -> Path:
+    return T.parent / "signals"
+
+
 TARGETS = "p00/p000052/3238451_0001 p00/p000052/3238451_0005 p00/p000107/3168852_0001 p00/p000109/3002540_0001 p04/p044083/3314767_0001".split()
 
 

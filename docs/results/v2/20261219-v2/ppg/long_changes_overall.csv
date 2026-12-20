@@ -1,0 +1,5 @@
+method,transition,change_type,n_changes,n_segments,n_records
+neurokit,accept->review,restrict,162015,211,10
+neurokit,review->reject,relabel,77,36,9
+xqrs,accept->review,restrict,160550,206,10
+xqrs,review->reject,relabel,36,27,8

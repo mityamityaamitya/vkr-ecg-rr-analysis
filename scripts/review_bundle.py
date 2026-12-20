@@ -1,18 +1,37 @@
 """Собрать компактные агрегаты для Git без исходных сигналов и разметки."""
 
+import argparse
 import csv
 import hashlib
 import json
 import shutil
 from pathlib import Path
 
-from vkr.data import F, T
+from vkr import data
 from vkr.report import aggregate
 
 
 def main():
-    target = Path("docs/results")
-    target.mkdir(exist_ok=True)
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--results-dir",
+        type=Path,
+        default=None,
+        help="Каталог результатов (по умолчанию results)",
+    )
+    parser.add_argument(
+        "--target-dir",
+        type=Path,
+        default=Path("docs/results"),
+        help="Каталог компактного набора для Git",
+    )
+    args = parser.parse_args()
+    if args.results_dir is not None:
+        data.set_paths(args.results_dir)
+    T = data.T
+    F = data.F
+    target = args.target_dir
+    target.mkdir(parents=True, exist_ok=True)
     if (T / "batch.json").read_bytes() != (T / "pilot.json").read_bytes():
         raise ValueError("Конфигурации пилота и пакетного прогона различаются")
     for mode in ("pilot", "batch"):

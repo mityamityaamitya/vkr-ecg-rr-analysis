@@ -1,0 +1,1209 @@
+{
+  "run_id": "20261219-v2",
+  "config": "configs/v2.json",
+  "config_file_sha256": "3a4c9fb12d65612f6af9ca592a548ae080d4bb011b0ff5208567cd4884e97393",
+  "config_hash": "165d80753a9502d674fa2e164dbd1f3c186561b21d6afb68f5de2fc9333bfab6",
+  "threshold": 0.75,
+  "criterion": {
+    "min_coverage": 0.85,
+    "selected_errors": 1505,
+    "selected_coverage": 0.8613861386138614,
+    "grid": [
+      0.35,
+      0.5,
+      0.65,
+      0.75,
+      0.85,
+      0.95
+    ]
+  },
+  "manifests": {
+    "summary": "results/v2/20261219-v2/manifest.json",
+    "baseline": "results/v2/20261219-v2/baseline/manifest.json",
+    "candidate": "results/v2/20261219-v2/candidate/manifest.json",
+    "baseline_status": "ok",
+    "candidate_status": "ok"
+  },
+  "counters": {
+    "baseline": {
+      "pilot": {
+        "rr": 12695,
+        "accepted": 10274,
+        "review": 0,
+        "reject": 0,
+        "review_share": 0.0
+      },
+      "batch": {
+        "rr": 267613,
+        "accepted": 166976,
+        "review": 0,
+        "reject": 0,
+        "review_share": 0.0
+      }
+    },
+    "candidate": {
+      "pilot": {
+        "rr": 12695,
+        "accepted": 8191,
+        "review": 4372,
+        "reject": 132,
+        "review_share": 0.3443875541551792
+      },
+      "batch": {
+        "rr": 267613,
+        "accepted": 118232,
+        "review": 138907,
+        "reject": 10474,
+        "review_share": 0.5190592385272763
+      }
+    }
+  },
+  "apnea_full": [
+    {
+      "stage": "baseline",
+      "method": "neurokit",
+      "phase": "after",
+      "reference": "2270372",
+      "issued": "1749289",
+      "matched": "1731648",
+      "absolute_ms": "5992190",
+      "bad": "1413",
+      "review": "0",
+      "proposed": "2307865",
+      "coverage": "0.7627155373656828",
+      "mae": "3.460397263185128",
+      "over50": "0.0008159856968621798",
+      "wrong": "0.010892425436848914",
+      "review_share": "0.0"
+    },
+    {
+      "stage": "baseline",
+      "method": "neurokit",
+      "phase": "before",
+      "reference": "2270372",
+      "issued": "2307865",
+      "matched": "2219759",
+      "absolute_ms": "8900040",
+      "bad": "9708",
+      "review": "0",
+      "proposed": "2307865",
+      "coverage": "0.977707177502189",
+      "mae": "4.009462288473658",
+      "over50": "0.004373447748156444",
+      "wrong": "0.0423828950133565",
+      "review_share": "0.0"
+    },
+    {
+      "stage": "baseline",
+      "method": "xqrs",
+      "phase": "after",
+      "reference": "2270372",
+      "issued": "891293",
+      "matched": "828498",
+      "absolute_ms": "2451610",
+      "bad": "635",
+      "review": "0",
+      "proposed": "2434939",
+      "coverage": "0.36491729108709936",
+      "mae": "2.9591018928229156",
+      "over50": "0.0007664472334272382",
+      "wrong": "0.0711662719218035",
+      "review_share": "0.0"
+    },
+    {
+      "stage": "baseline",
+      "method": "xqrs",
+      "phase": "before",
+      "reference": "2270372",
+      "issued": "2434939",
+      "matched": "2065480",
+      "absolute_ms": "48403800",
+      "bad": "489670",
+      "review": "0",
+      "proposed": "2434939",
+      "coverage": "0.9097539962614056",
+      "mae": "23.434649572980614",
+      "over50": "0.237073222689157",
+      "wrong": "0.35283389029458234",
+      "review_share": "0.0"
+    },
+    {
+      "stage": "candidate",
+      "method": "neurokit",
+      "phase": "after",
+      "reference": "2270372",
+      "issued": "1091973",
+      "matched": "1085652",
+      "absolute_ms": "3677570",
+      "bad": "367",
+      "review": "1165761",
+      "proposed": "2307865",
+      "coverage": "0.47818243001587407",
+      "mae": "3.387429857818159",
+      "over50": "0.00033804570893803906",
+      "wrong": "0.006124693559272986",
+      "review_share": "0.5051252997900657"
+    },
+    {
+      "stage": "candidate",
+      "method": "neurokit",
+      "phase": "before",
+      "reference": "2270372",
+      "issued": "2307865",
+      "matched": "2219759",
+      "absolute_ms": "8900040",
+      "bad": "9708",
+      "review": "0",
+      "proposed": "2307865",
+      "coverage": "0.977707177502189",
+      "mae": "4.009462288473658",
+      "over50": "0.004373447748156444",
+      "wrong": "0.0423828950133565",
+      "review_share": "0.0"
+    },
+    {
+      "stage": "candidate",
+      "method": "xqrs",
+      "phase": "after",
+      "reference": "2270372",
+      "issued": "539133",
+      "matched": "523681",
+      "absolute_ms": "1434780",
+      "bad": "146",
+      "review": "1877335",
+      "proposed": "2434939",
+      "coverage": "0.23065867619931887",
+      "mae": "2.7397977012723396",
+      "over50": "0.00027879567904888665",
+      "wrong": "0.028931636534955195",
+      "review_share": "0.7709987806676061"
+    },
+    {
+      "stage": "candidate",
+      "method": "xqrs",
+      "phase": "before",
+      "reference": "2270372",
+      "issued": "2434939",
+      "matched": "2065480",
+      "absolute_ms": "48403800",
+      "bad": "489670",
+      "review": "0",
+      "proposed": "2434939",
+      "coverage": "0.9097539962614056",
+      "mae": "23.434649572980614",
+      "over50": "0.237073222689157",
+      "wrong": "0.35283389029458234",
+      "review_share": "0.0"
+    }
+  ],
+  "apnea_windows": [
+    {
+      "stage": "baseline",
+      "method": "neurokit",
+      "reference": "10953",
+      "issued": "7253",
+      "matched": "6888",
+      "absolute_ms": "25830",
+      "bad": "7",
+      "review": "0",
+      "proposed": "11785",
+      "coverage": "0.6288688030676527",
+      "mae": "3.75",
+      "over50": "0.0010162601626016261",
+      "wrong": "0.05128912174272715",
+      "review_share": "0.0"
+    },
+    {
+      "stage": "baseline",
+      "method": "xqrs",
+      "reference": "10953",
+      "issued": "3989",
+      "matched": "3198",
+      "absolute_ms": "11730",
+      "bad": "11",
+      "review": "0",
+      "proposed": "14478",
+      "coverage": "0.29197480142426735",
+      "mae": "3.6679174484052535",
+      "over50": "0.0034396497811131957",
+      "wrong": "0.20105289546252195",
+      "review_share": "0.0"
+    },
+    {
+      "stage": "candidate",
+      "method": "neurokit",
+      "reference": "10953",
+      "issued": "4240",
+      "matched": "4105",
+      "absolute_ms": "14420",
+      "bad": "0",
+      "review": "6494",
+      "proposed": "11785",
+      "coverage": "0.37478316442983656",
+      "mae": "3.51278928136419",
+      "over50": "0.0",
+      "wrong": "0.031839622641509434",
+      "review_share": "0.551039456936784"
+    },
+    {
+      "stage": "candidate",
+      "method": "xqrs",
+      "reference": "10953",
+      "issued": "2465",
+      "matched": "2138",
+      "absolute_ms": "6840",
+      "bad": "1",
+      "review": "10782",
+      "proposed": "14478",
+      "coverage": "0.1951976627408016",
+      "mae": "3.1992516370439663",
+      "over50": "0.0004677268475210477",
+      "wrong": "0.1330628803245436",
+      "review_share": "0.7447161210111893"
+    }
+  ],
+  "apnea_leave_one_out": [
+    {
+      "excluded": "c05",
+      "stage": "baseline",
+      "method": "neurokit",
+      "issued": "1721564",
+      "matched": "1703953",
+      "coverage": "0.7598896524167075",
+      "delta_coverage": "-0.002825884948975288",
+      "wrong": "0.011050416946451019",
+      "delta_wrong": "0.000157991509602105"
+    },
+    {
+      "excluded": "c05",
+      "stage": "baseline",
+      "method": "xqrs",
+      "issued": "879789",
+      "matched": "816999",
+      "coverage": "0.36434636761389405",
+      "delta_coverage": "-0.0005709234732053092",
+      "wrong": "0.07209114912780223",
+      "delta_wrong": "0.0009248772059987365"
+    },
+    {
+      "excluded": "c05",
+      "stage": "candidate",
+      "method": "neurokit",
+      "issued": "1064395",
+      "matched": "1058083",
+      "coverage": "0.47185944864560647",
+      "delta_coverage": "-0.0063229813702676",
+      "wrong": "0.0062749261317462035",
+      "delta_wrong": "0.0001502325724732174"
+    },
+    {
+      "excluded": "c05",
+      "stage": "candidate",
+      "method": "xqrs",
+      "issued": "527669",
+      "matched": "512220",
+      "coverage": "0.228428059788554",
+      "delta_coverage": "-0.002230616410764885",
+      "wrong": "0.02955451239318588",
+      "delta_wrong": "0.0006228758582306863"
+    },
+    {
+      "excluded": "c06",
+      "stage": "baseline",
+      "method": "neurokit",
+      "issued": "1721491",
+      "matched": "1703884",
+      "coverage": "0.7598951416025425",
+      "delta_coverage": "-0.0028203957631403043",
+      "wrong": "0.011048561973312668",
+      "delta_wrong": "0.0001561365364637548"
+    },
+    {
+      "excluded": "c06",
+      "stage": "baseline",
+      "method": "xqrs",
+      "issued": "880017",
+      "matched": "817227",
+      "coverage": "0.3644654371344651",
+      "delta_coverage": "-0.0004518539526342513",
+      "wrong": "0.07207247132725846",
+      "delta_wrong": "0.0009061994054549577"
+    },
+    {
+      "excluded": "c06",
+      "stage": "candidate",
+      "method": "neurokit",
+      "issued": "1064323",
+      "matched": "1058014",
+      "coverage": "0.47185119312551344",
+      "delta_coverage": "-0.006331236890360636",
+      "wrong": "0.006272531928747194",
+      "delta_wrong": "0.00014783836947420814"
+    },
+    {
+      "excluded": "c06",
+      "stage": "candidate",
+      "method": "xqrs",
+      "issued": "527895",
+      "matched": "512446",
+      "coverage": "0.22853975137606578",
+      "delta_coverage": "-0.002118924823253099",
+      "wrong": "0.029541859650119816",
+      "delta_wrong": "0.0006102231151646209"
+    },
+    {
+      "excluded": "c05|c06",
+      "stage": "baseline",
+      "method": "neurokit",
+      "issued": "1693766",
+      "matched": "1676189",
+      "coverage": "0.756997713456285",
+      "delta_coverage": "-0.00571782390939779",
+      "wrong": "0.011211702206798341",
+      "delta_wrong": "0.0003192767699494274"
+    },
+    {
+      "excluded": "c05|c06",
+      "stage": "baseline",
+      "method": "xqrs",
+      "issued": "868513",
+      "matched": "805728",
+      "coverage": "0.36388155134516786",
+      "delta_coverage": "-0.0010357397419314962",
+      "wrong": "0.0730213594960582",
+      "delta_wrong": "0.0018550875742547046"
+    },
+    {
+      "excluded": "c05|c06",
+      "stage": "candidate",
+      "method": "neurokit",
+      "issued": "1036745",
+      "matched": "1030445",
+      "coverage": "0.4653678725027199",
+      "delta_coverage": "-0.01281455751315419",
+      "wrong": "0.0064307037892635125",
+      "delta_wrong": "0.0003060102299905264"
+    },
+    {
+      "excluded": "c05|c06",
+      "stage": "candidate",
+      "method": "xqrs",
+      "issued": "516431",
+      "matched": "500985",
+      "coverage": "0.2262540199678538",
+      "delta_coverage": "-0.004404656231465076",
+      "wrong": "0.030191835889015185",
+      "delta_wrong": "0.0012601993540599897"
+    }
+  ],
+  "synthetic_key_cases": {
+    "100": {
+      "clean": {
+        "before": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        }
+      },
+      "deleted_peak": {
+        "before": {
+          "issued": 34,
+          "matched": 33,
+          "reference": 35,
+          "unmatched_accepted": 1,
+          "review": 0,
+          "coverage": 0.9428571428571428,
+          "wrong": 0.029411764705882353,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 34,
+          "matched": 33,
+          "reference": 35,
+          "unmatched_accepted": 1,
+          "review": 0,
+          "coverage": 0.9428571428571428,
+          "wrong": 0.029411764705882353,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 33,
+          "matched": 33,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 0.9428571428571428,
+          "wrong": 0.0,
+          "review_share": 0.0
+        }
+      },
+      "two_misses": {
+        "before": {
+          "issued": 33,
+          "matched": 31,
+          "reference": 35,
+          "unmatched_accepted": 2,
+          "review": 0,
+          "coverage": 0.8857142857142857,
+          "wrong": 0.06060606060606061,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 33,
+          "matched": 31,
+          "reference": 35,
+          "unmatched_accepted": 2,
+          "review": 0,
+          "coverage": 0.8857142857142857,
+          "wrong": 0.06060606060606061,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 31,
+          "matched": 31,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 0.8857142857142857,
+          "wrong": 0.0,
+          "review_share": 0.0
+        }
+      },
+      "inserted_false_peak": {
+        "before": {
+          "issued": 36,
+          "matched": 34,
+          "reference": 35,
+          "unmatched_accepted": 2,
+          "review": 0,
+          "coverage": 0.9714285714285714,
+          "wrong": 0.05555555555555555,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 34,
+          "matched": 34,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 0.9714285714285714,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 34,
+          "matched": 34,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 0.9714285714285714,
+          "wrong": 0.0,
+          "review_share": 0.0
+        }
+      },
+      "irregular_rhythm": {
+        "before": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        }
+      },
+      "single_long_interval": {
+        "before": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 34,
+          "matched": 34,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 1,
+          "coverage": 0.9714285714285714,
+          "wrong": 0.0,
+          "review_share": 0.02857142857142857
+        }
+      },
+      "amplitude_change": {
+        "before": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        }
+      },
+      "inversion": {
+        "before": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        }
+      },
+      "polarity_variation": {
+        "before": {
+          "issued": 36,
+          "matched": 36,
+          "reference": 36,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 22,
+          "matched": 22,
+          "reference": 36,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 0.6111111111111112,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 22,
+          "matched": 22,
+          "reference": 36,
+          "unmatched_accepted": 0,
+          "review": 14,
+          "coverage": 0.6111111111111112,
+          "wrong": 0.0,
+          "review_share": 0.3888888888888889
+        }
+      },
+      "block_edge": {
+        "before": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 33,
+          "matched": 33,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 0.9428571428571428,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 33,
+          "matched": 33,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 2,
+          "coverage": 0.9428571428571428,
+          "wrong": 0.0,
+          "review_share": 0.05714285714285714
+        }
+      }
+    },
+    "125": {
+      "clean": {
+        "before": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        }
+      },
+      "deleted_peak": {
+        "before": {
+          "issued": 34,
+          "matched": 33,
+          "reference": 35,
+          "unmatched_accepted": 1,
+          "review": 0,
+          "coverage": 0.9428571428571428,
+          "wrong": 0.029411764705882353,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 34,
+          "matched": 33,
+          "reference": 35,
+          "unmatched_accepted": 1,
+          "review": 0,
+          "coverage": 0.9428571428571428,
+          "wrong": 0.029411764705882353,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 33,
+          "matched": 33,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 0.9428571428571428,
+          "wrong": 0.0,
+          "review_share": 0.0
+        }
+      },
+      "two_misses": {
+        "before": {
+          "issued": 33,
+          "matched": 31,
+          "reference": 35,
+          "unmatched_accepted": 2,
+          "review": 0,
+          "coverage": 0.8857142857142857,
+          "wrong": 0.06060606060606061,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 33,
+          "matched": 31,
+          "reference": 35,
+          "unmatched_accepted": 2,
+          "review": 0,
+          "coverage": 0.8857142857142857,
+          "wrong": 0.06060606060606061,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 31,
+          "matched": 31,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 0.8857142857142857,
+          "wrong": 0.0,
+          "review_share": 0.0
+        }
+      },
+      "inserted_false_peak": {
+        "before": {
+          "issued": 36,
+          "matched": 34,
+          "reference": 35,
+          "unmatched_accepted": 2,
+          "review": 0,
+          "coverage": 0.9714285714285714,
+          "wrong": 0.05555555555555555,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 34,
+          "matched": 34,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 0.9714285714285714,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 34,
+          "matched": 34,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 0.9714285714285714,
+          "wrong": 0.0,
+          "review_share": 0.0
+        }
+      },
+      "irregular_rhythm": {
+        "before": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        }
+      },
+      "single_long_interval": {
+        "before": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 34,
+          "matched": 34,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 1,
+          "coverage": 0.9714285714285714,
+          "wrong": 0.0,
+          "review_share": 0.02857142857142857
+        }
+      },
+      "amplitude_change": {
+        "before": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        }
+      },
+      "inversion": {
+        "before": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        }
+      },
+      "polarity_variation": {
+        "before": {
+          "issued": 36,
+          "matched": 36,
+          "reference": 36,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 22,
+          "matched": 22,
+          "reference": 36,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 0.6111111111111112,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 22,
+          "matched": 22,
+          "reference": 36,
+          "unmatched_accepted": 0,
+          "review": 14,
+          "coverage": 0.6111111111111112,
+          "wrong": 0.0,
+          "review_share": 0.3888888888888889
+        }
+      },
+      "block_edge": {
+        "before": {
+          "issued": 35,
+          "matched": 35,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 1.0,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "legacy": {
+          "issued": 33,
+          "matched": 33,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "coverage": 0.9428571428571428,
+          "wrong": 0.0,
+          "review_share": 0.0
+        },
+        "v2": {
+          "issued": 33,
+          "matched": 33,
+          "reference": 35,
+          "unmatched_accepted": 0,
+          "review": 2,
+          "coverage": 0.9428571428571428,
+          "wrong": 0.0,
+          "review_share": 0.05714285714285714
+        }
+      }
+    }
+  },
+  "ppg_overall": {
+    "neurokit": {
+      "no_rejection": {
+        "issued": 1793726,
+        "matched": 1725454,
+        "reference": 1909826,
+        "coverage": 0.9035,
+        "mae": 1.0241,
+        "over50": 0.0022,
+        "unmatched_accepted": 68272,
+        "review_share": 0.0
+      },
+      "legacy": {
+        "issued": 1533151,
+        "matched": 1514270,
+        "reference": 1909826,
+        "coverage": 0.7929,
+        "mae": 0.4867,
+        "over50": 0.0001,
+        "unmatched_accepted": 18881,
+        "review_share": 0.0
+      },
+      "v2_ecg": {
+        "issued": 1339750,
+        "matched": 1337048,
+        "reference": 1909826,
+        "coverage": 0.7001,
+        "mae": 0.3822,
+        "over50": 0.0,
+        "unmatched_accepted": 2702,
+        "review_share": 0.2187
+      },
+      "v2_ppg": {
+        "issued": 1269617,
+        "matched": 1267525,
+        "reference": 1909826,
+        "coverage": 0.6637,
+        "mae": 0.367,
+        "over50": 0.0,
+        "unmatched_accepted": 2092,
+        "review_share": 0.2573
+      }
+    },
+    "xqrs": {
+      "no_rejection": {
+        "issued": 1897446,
+        "matched": 1778634,
+        "reference": 2003968,
+        "coverage": 0.8876,
+        "mae": 1.3654,
+        "over50": 0.0118,
+        "unmatched_accepted": 118812,
+        "review_share": 0.0
+      },
+      "legacy": {
+        "issued": 1576115,
+        "matched": 1531699,
+        "reference": 2003968,
+        "coverage": 0.7643,
+        "mae": 0.2354,
+        "over50": 0.0005,
+        "unmatched_accepted": 44416,
+        "review_share": 0.0
+      },
+      "v2_ecg": {
+        "issued": 1387248,
+        "matched": 1369216,
+        "reference": 2003968,
+        "coverage": 0.6833,
+        "mae": 0.18,
+        "over50": 0.0004,
+        "unmatched_accepted": 18032,
+        "review_share": 0.2445
+      },
+      "v2_ppg": {
+        "issued": 1315418,
+        "matched": 1298874,
+        "reference": 2003968,
+        "coverage": 0.6482,
+        "mae": 0.1747,
+        "over50": 0.0003,
+        "unmatched_accepted": 16544,
+        "review_share": 0.2821
+      }
+    }
+  },
+  "ppg_long": {
+    "neurokit": {
+      "intervals": 2303095,
+      "v2_ecg_accept": 0.9084,
+      "v2_ecg_review": 0.0791,
+      "v2_ppg_accept": 0.838,
+      "v2_ppg_review": 0.1494,
+      "ppg_available": 0.6256,
+      "legacy_accept": 0.9719
+    },
+    "xqrs": {
+      "intervals": 2379579,
+      "v2_ecg_accept": 0.9142,
+      "v2_ecg_review": 0.0746,
+      "v2_ppg_accept": 0.8467,
+      "v2_ppg_review": 0.1421,
+      "ppg_available": 0.584,
+      "legacy_accept": 0.9626
+    }
+  },
+  "repro_long_cases": {
+    "3346682_0003": {
+      "method": "xqrs",
+      "duration_s": 75.656,
+      "legacy_decision": "accept",
+      "legacy_score": 0.9725,
+      "v2_decision": "reject",
+      "v2_reasons": "flat|near_constant|low_variability|saturation|detector_disagreement|internal_candidate"
+    },
+    "3034224_0060": {
+      "method": "neurokit",
+      "duration_s": 117.288,
+      "legacy_decision": "accept",
+      "legacy_score": 0.7898,
+      "v2_decision": "reject",
+      "v2_reasons": "detector_disagreement|internal_candidate"
+    },
+    "x30": {
+      "method": "neurokit",
+      "duration_s": 46.12,
+      "legacy_decision": "accept",
+      "legacy_score": 0.8663,
+      "v2_decision": "reject",
+      "v2_reasons": "flat|near_constant|low_variability|saturation|detector_disagreement|neighbor_deficit"
+    }
+  },
+  "noise_totals": {
+    "windows_scanned": 53922,
+    "selected": 447,
+    "deficit": 3,
+    "by_category": {
+      "clean": {
+        "found": 36432,
+        "selected": 300,
+        "deficit": 0
+      },
+      "noisy": {
+        "found": 8051,
+        "selected": 147,
+        "deficit": 3
+      },
+      "uncertain": {
+        "found": 259,
+        "selected": 0,
+        "deficit": 0
+      },
+      "unusable": {
+        "found": 9180,
+        "selected": 0,
+        "deficit": 0
+      }
+    }
+  },
+  "review_set": {
+    "n_windows": 48,
+    "labels_available": false,
+    "status": "ожидает ручной разметки"
+  }
+}

@@ -1,0 +1,2105 @@
+{
+  "criterion": {
+    "timestamp": "2026-12-19T12:14:45.174586+00:00",
+    "formulation": "На размеченной синтетике (порча списка пиков и порча волны, fs=100 и 125) выбрать порог accept_threshold из сетки, минимизирующий число ошибок: wrong_num = bad + unmatched_accepted среди всех выданных RR на порче списка пиков плюс accepted_corrupted (принятые интервалы, пересекающие искажённый участок) на порче волны, при покрытии не ниже min_coverage. При равенстве выбирается большее покрытие, затем меньший порог.",
+    "min_coverage": 0.85,
+    "why_min_coverage": "На синтетике legacy при пороге 0.65 сохраняет 0.866 покрытия на порче волны и 0.941 на порче списка пиков (агрегат 0.880); v2 при 0.65 — 0.867 и 0.939. Минимум 0.85 не позволяет потерять более примерно 15% эталонных интервалов и оставляет покрытие сопоставимым с legacy (отклонение не более ~2 п.п. по агрегату), при этом допускает разумный компромисс ради снижения числа принятых искажённых интервалов.",
+    "grid": [
+      0.35,
+      0.5,
+      0.65,
+      0.75,
+      0.85,
+      0.95
+    ],
+    "include_no_rejection": true,
+    "tie_break": "higher coverage, then lower threshold",
+    "dataset": "labeled synthetic: peak corruption cases and waveform corruption cases, fs=100,125",
+    "legacy_threshold": 0.65
+  },
+  "criterion_met": true,
+  "selected_threshold": 0.75,
+  "selected_mode": "v2",
+  "selected": {
+    "threshold": 0.75,
+    "mode": "v2",
+    "errors": 1505,
+    "wrong_num_peak": 0,
+    "accepted_corrupted_wave": 1505,
+    "corrupted_total_wave": 2104,
+    "peak": {
+      "counts": {
+        "tp": 998,
+        "fp": 4,
+        "fn": 12,
+        "proposed": 974,
+        "issued": 922,
+        "matched": 922,
+        "reference": 982,
+        "absolute_ms": 0.0,
+        "bad": 0,
+        "unmatched_accepted": 0,
+        "review": 42,
+        "complete": true
+      },
+      "metrics": {
+        "se": {
+          "numerator": 998,
+          "denominator": 1010,
+          "value": 0.9881188118811881,
+          "status": "ok"
+        },
+        "ppv": {
+          "numerator": 998,
+          "denominator": 1002,
+          "value": 0.9960079840319361,
+          "status": "ok"
+        },
+        "f1": {
+          "numerator": 1996,
+          "denominator": 2012,
+          "value": 0.9920477137176938,
+          "status": "ok"
+        },
+        "issued_share": {
+          "numerator": 922,
+          "denominator": 974,
+          "value": 0.946611909650924,
+          "status": "ok"
+        },
+        "retained": {
+          "numerator": 922,
+          "denominator": 974,
+          "value": 0.946611909650924,
+          "status": "ok"
+        },
+        "coverage": {
+          "numerator": 922,
+          "denominator": 982,
+          "value": 0.9389002036659878,
+          "status": "ok"
+        },
+        "mae": {
+          "numerator": 0.0,
+          "denominator": 922,
+          "value": 0.0,
+          "status": "ok"
+        },
+        "over50": {
+          "numerator": 0,
+          "denominator": 922,
+          "value": 0.0,
+          "status": "ok"
+        },
+        "unmatched_accepted_share": {
+          "numerator": 0,
+          "denominator": 922,
+          "value": 0.0,
+          "status": "ok"
+        },
+        "wrong": {
+          "numerator": 0,
+          "denominator": 922,
+          "value": 0.0,
+          "status": "ok"
+        },
+        "review_share": {
+          "numerator": 42,
+          "denominator": 974,
+          "value": 0.043121149897330596,
+          "status": "ok"
+        }
+      }
+    },
+    "wave": {
+      "counts": {
+        "tp": 4392,
+        "fp": 0,
+        "fn": 0,
+        "proposed": 4205,
+        "issued": 3602,
+        "matched": 3602,
+        "reference": 4270,
+        "absolute_ms": 0.0,
+        "bad": 0,
+        "unmatched_accepted": 0,
+        "review": 496,
+        "complete": true
+      },
+      "metrics": {
+        "se": {
+          "numerator": 4392,
+          "denominator": 4392,
+          "value": 1.0,
+          "status": "ok"
+        },
+        "ppv": {
+          "numerator": 4392,
+          "denominator": 4392,
+          "value": 1.0,
+          "status": "ok"
+        },
+        "f1": {
+          "numerator": 8784,
+          "denominator": 8784,
+          "value": 1.0,
+          "status": "ok"
+        },
+        "issued_share": {
+          "numerator": 3602,
+          "denominator": 4205,
+          "value": 0.8565992865636147,
+          "status": "ok"
+        },
+        "retained": {
+          "numerator": 3602,
+          "denominator": 4205,
+          "value": 0.8565992865636147,
+          "status": "ok"
+        },
+        "coverage": {
+          "numerator": 3602,
+          "denominator": 4270,
+          "value": 0.8435597189695551,
+          "status": "ok"
+        },
+        "mae": {
+          "numerator": 0.0,
+          "denominator": 3602,
+          "value": 0.0,
+          "status": "ok"
+        },
+        "over50": {
+          "numerator": 0,
+          "denominator": 3602,
+          "value": 0.0,
+          "status": "ok"
+        },
+        "unmatched_accepted_share": {
+          "numerator": 0,
+          "denominator": 3602,
+          "value": 0.0,
+          "status": "ok"
+        },
+        "wrong": {
+          "numerator": 0,
+          "denominator": 3602,
+          "value": 0.0,
+          "status": "ok"
+        },
+        "review_share": {
+          "numerator": 496,
+          "denominator": 4205,
+          "value": 0.11795481569560047,
+          "status": "ok"
+        }
+      }
+    },
+    "combined": {
+      "counts": {
+        "tp": 5390,
+        "fp": 4,
+        "fn": 12,
+        "proposed": 5179,
+        "issued": 4524,
+        "matched": 4524,
+        "reference": 5252,
+        "absolute_ms": 0.0,
+        "bad": 0,
+        "unmatched_accepted": 0,
+        "review": 538,
+        "complete": true
+      },
+      "metrics": {
+        "se": {
+          "numerator": 5390,
+          "denominator": 5402,
+          "value": 0.9977786005183266,
+          "status": "ok"
+        },
+        "ppv": {
+          "numerator": 5390,
+          "denominator": 5394,
+          "value": 0.9992584352984798,
+          "status": "ok"
+        },
+        "f1": {
+          "numerator": 10780,
+          "denominator": 10796,
+          "value": 0.9985179696183771,
+          "status": "ok"
+        },
+        "issued_share": {
+          "numerator": 4524,
+          "denominator": 5179,
+          "value": 0.8735277080517474,
+          "status": "ok"
+        },
+        "retained": {
+          "numerator": 4524,
+          "denominator": 5179,
+          "value": 0.8735277080517474,
+          "status": "ok"
+        },
+        "coverage": {
+          "numerator": 4524,
+          "denominator": 5252,
+          "value": 0.8613861386138614,
+          "status": "ok"
+        },
+        "mae": {
+          "numerator": 0.0,
+          "denominator": 4524,
+          "value": 0.0,
+          "status": "ok"
+        },
+        "over50": {
+          "numerator": 0,
+          "denominator": 4524,
+          "value": 0.0,
+          "status": "ok"
+        },
+        "unmatched_accepted_share": {
+          "numerator": 0,
+          "denominator": 4524,
+          "value": 0.0,
+          "status": "ok"
+        },
+        "wrong": {
+          "numerator": 0,
+          "denominator": 4524,
+          "value": 0.0,
+          "status": "ok"
+        },
+        "review_share": {
+          "numerator": 538,
+          "denominator": 5179,
+          "value": 0.10388105811932806,
+          "status": "ok"
+        }
+      }
+    }
+  },
+  "grid": [
+    {
+      "threshold": 0.35,
+      "mode": "v2",
+      "errors": 1821,
+      "wrong_num_peak": 0,
+      "accepted_corrupted_wave": 1821,
+      "corrupted_total_wave": 2104,
+      "peak": {
+        "counts": {
+          "tp": 998,
+          "fp": 4,
+          "fn": 12,
+          "proposed": 974,
+          "issued": 922,
+          "matched": 922,
+          "reference": 982,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 42,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 998,
+            "denominator": 1010,
+            "value": 0.9881188118811881,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 998,
+            "denominator": 1002,
+            "value": 0.9960079840319361,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 1996,
+            "denominator": 2012,
+            "value": 0.9920477137176938,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 922,
+            "denominator": 974,
+            "value": 0.946611909650924,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 922,
+            "denominator": 974,
+            "value": 0.946611909650924,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 922,
+            "denominator": 982,
+            "value": 0.9389002036659878,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 42,
+            "denominator": 974,
+            "value": 0.043121149897330596,
+            "status": "ok"
+          }
+        }
+      },
+      "wave": {
+        "counts": {
+          "tp": 4392,
+          "fp": 0,
+          "fn": 0,
+          "proposed": 4205,
+          "issued": 3922,
+          "matched": 3922,
+          "reference": 4270,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 176,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 4392,
+            "denominator": 4392,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 4392,
+            "denominator": 4392,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 8784,
+            "denominator": 8784,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 3922,
+            "denominator": 4205,
+            "value": 0.9326991676575506,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 3922,
+            "denominator": 4205,
+            "value": 0.9326991676575506,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 3922,
+            "denominator": 4270,
+            "value": 0.9185011709601874,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 3922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 3922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 3922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 3922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 176,
+            "denominator": 4205,
+            "value": 0.04185493460166469,
+            "status": "ok"
+          }
+        }
+      },
+      "combined": {
+        "counts": {
+          "tp": 5390,
+          "fp": 4,
+          "fn": 12,
+          "proposed": 5179,
+          "issued": 4844,
+          "matched": 4844,
+          "reference": 5252,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 218,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 5390,
+            "denominator": 5402,
+            "value": 0.9977786005183266,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 5390,
+            "denominator": 5394,
+            "value": 0.9992584352984798,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 10780,
+            "denominator": 10796,
+            "value": 0.9985179696183771,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 4844,
+            "denominator": 5179,
+            "value": 0.9353156980111991,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 4844,
+            "denominator": 5179,
+            "value": 0.9353156980111991,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 4844,
+            "denominator": 5252,
+            "value": 0.9223153084539223,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 4844,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 4844,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 4844,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 4844,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 218,
+            "denominator": 5179,
+            "value": 0.04209306815987642,
+            "status": "ok"
+          }
+        }
+      }
+    },
+    {
+      "threshold": 0.5,
+      "mode": "v2",
+      "errors": 1726,
+      "wrong_num_peak": 0,
+      "accepted_corrupted_wave": 1726,
+      "corrupted_total_wave": 2104,
+      "peak": {
+        "counts": {
+          "tp": 998,
+          "fp": 4,
+          "fn": 12,
+          "proposed": 974,
+          "issued": 922,
+          "matched": 922,
+          "reference": 982,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 42,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 998,
+            "denominator": 1010,
+            "value": 0.9881188118811881,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 998,
+            "denominator": 1002,
+            "value": 0.9960079840319361,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 1996,
+            "denominator": 2012,
+            "value": 0.9920477137176938,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 922,
+            "denominator": 974,
+            "value": 0.946611909650924,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 922,
+            "denominator": 974,
+            "value": 0.946611909650924,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 922,
+            "denominator": 982,
+            "value": 0.9389002036659878,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 42,
+            "denominator": 974,
+            "value": 0.043121149897330596,
+            "status": "ok"
+          }
+        }
+      },
+      "wave": {
+        "counts": {
+          "tp": 4392,
+          "fp": 0,
+          "fn": 0,
+          "proposed": 4205,
+          "issued": 3827,
+          "matched": 3827,
+          "reference": 4270,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 271,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 4392,
+            "denominator": 4392,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 4392,
+            "denominator": 4392,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 8784,
+            "denominator": 8784,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 3827,
+            "denominator": 4205,
+            "value": 0.9101070154577884,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 3827,
+            "denominator": 4205,
+            "value": 0.9101070154577884,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 3827,
+            "denominator": 4270,
+            "value": 0.8962529274004684,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 3827,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 3827,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 3827,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 3827,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 271,
+            "denominator": 4205,
+            "value": 0.06444708680142687,
+            "status": "ok"
+          }
+        }
+      },
+      "combined": {
+        "counts": {
+          "tp": 5390,
+          "fp": 4,
+          "fn": 12,
+          "proposed": 5179,
+          "issued": 4749,
+          "matched": 4749,
+          "reference": 5252,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 313,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 5390,
+            "denominator": 5402,
+            "value": 0.9977786005183266,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 5390,
+            "denominator": 5394,
+            "value": 0.9992584352984798,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 10780,
+            "denominator": 10796,
+            "value": 0.9985179696183771,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 4749,
+            "denominator": 5179,
+            "value": 0.9169723884919869,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 4749,
+            "denominator": 5179,
+            "value": 0.9169723884919869,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 4749,
+            "denominator": 5252,
+            "value": 0.9042269611576542,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 4749,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 4749,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 4749,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 4749,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 313,
+            "denominator": 5179,
+            "value": 0.060436377679088625,
+            "status": "ok"
+          }
+        }
+      }
+    },
+    {
+      "threshold": 0.65,
+      "mode": "v2",
+      "errors": 1601,
+      "wrong_num_peak": 0,
+      "accepted_corrupted_wave": 1601,
+      "corrupted_total_wave": 2104,
+      "peak": {
+        "counts": {
+          "tp": 998,
+          "fp": 4,
+          "fn": 12,
+          "proposed": 974,
+          "issued": 922,
+          "matched": 922,
+          "reference": 982,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 42,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 998,
+            "denominator": 1010,
+            "value": 0.9881188118811881,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 998,
+            "denominator": 1002,
+            "value": 0.9960079840319361,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 1996,
+            "denominator": 2012,
+            "value": 0.9920477137176938,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 922,
+            "denominator": 974,
+            "value": 0.946611909650924,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 922,
+            "denominator": 974,
+            "value": 0.946611909650924,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 922,
+            "denominator": 982,
+            "value": 0.9389002036659878,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 42,
+            "denominator": 974,
+            "value": 0.043121149897330596,
+            "status": "ok"
+          }
+        }
+      },
+      "wave": {
+        "counts": {
+          "tp": 4392,
+          "fp": 0,
+          "fn": 0,
+          "proposed": 4205,
+          "issued": 3700,
+          "matched": 3700,
+          "reference": 4270,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 398,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 4392,
+            "denominator": 4392,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 4392,
+            "denominator": 4392,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 8784,
+            "denominator": 8784,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 3700,
+            "denominator": 4205,
+            "value": 0.8799048751486326,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 3700,
+            "denominator": 4205,
+            "value": 0.8799048751486326,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 3700,
+            "denominator": 4270,
+            "value": 0.8665105386416861,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 3700,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 3700,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 3700,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 3700,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 398,
+            "denominator": 4205,
+            "value": 0.09464922711058264,
+            "status": "ok"
+          }
+        }
+      },
+      "combined": {
+        "counts": {
+          "tp": 5390,
+          "fp": 4,
+          "fn": 12,
+          "proposed": 5179,
+          "issued": 4622,
+          "matched": 4622,
+          "reference": 5252,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 440,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 5390,
+            "denominator": 5402,
+            "value": 0.9977786005183266,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 5390,
+            "denominator": 5394,
+            "value": 0.9992584352984798,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 10780,
+            "denominator": 10796,
+            "value": 0.9985179696183771,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 4622,
+            "denominator": 5179,
+            "value": 0.8924502799768295,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 4622,
+            "denominator": 5179,
+            "value": 0.8924502799768295,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 4622,
+            "denominator": 5252,
+            "value": 0.88004569687738,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 4622,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 4622,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 4622,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 4622,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 440,
+            "denominator": 5179,
+            "value": 0.084958486194246,
+            "status": "ok"
+          }
+        }
+      }
+    },
+    {
+      "threshold": 0.75,
+      "mode": "v2",
+      "errors": 1505,
+      "wrong_num_peak": 0,
+      "accepted_corrupted_wave": 1505,
+      "corrupted_total_wave": 2104,
+      "peak": {
+        "counts": {
+          "tp": 998,
+          "fp": 4,
+          "fn": 12,
+          "proposed": 974,
+          "issued": 922,
+          "matched": 922,
+          "reference": 982,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 42,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 998,
+            "denominator": 1010,
+            "value": 0.9881188118811881,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 998,
+            "denominator": 1002,
+            "value": 0.9960079840319361,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 1996,
+            "denominator": 2012,
+            "value": 0.9920477137176938,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 922,
+            "denominator": 974,
+            "value": 0.946611909650924,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 922,
+            "denominator": 974,
+            "value": 0.946611909650924,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 922,
+            "denominator": 982,
+            "value": 0.9389002036659878,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 42,
+            "denominator": 974,
+            "value": 0.043121149897330596,
+            "status": "ok"
+          }
+        }
+      },
+      "wave": {
+        "counts": {
+          "tp": 4392,
+          "fp": 0,
+          "fn": 0,
+          "proposed": 4205,
+          "issued": 3602,
+          "matched": 3602,
+          "reference": 4270,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 496,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 4392,
+            "denominator": 4392,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 4392,
+            "denominator": 4392,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 8784,
+            "denominator": 8784,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 3602,
+            "denominator": 4205,
+            "value": 0.8565992865636147,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 3602,
+            "denominator": 4205,
+            "value": 0.8565992865636147,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 3602,
+            "denominator": 4270,
+            "value": 0.8435597189695551,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 3602,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 3602,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 3602,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 3602,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 496,
+            "denominator": 4205,
+            "value": 0.11795481569560047,
+            "status": "ok"
+          }
+        }
+      },
+      "combined": {
+        "counts": {
+          "tp": 5390,
+          "fp": 4,
+          "fn": 12,
+          "proposed": 5179,
+          "issued": 4524,
+          "matched": 4524,
+          "reference": 5252,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 538,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 5390,
+            "denominator": 5402,
+            "value": 0.9977786005183266,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 5390,
+            "denominator": 5394,
+            "value": 0.9992584352984798,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 10780,
+            "denominator": 10796,
+            "value": 0.9985179696183771,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 4524,
+            "denominator": 5179,
+            "value": 0.8735277080517474,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 4524,
+            "denominator": 5179,
+            "value": 0.8735277080517474,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 4524,
+            "denominator": 5252,
+            "value": 0.8613861386138614,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 4524,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 4524,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 4524,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 4524,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 538,
+            "denominator": 5179,
+            "value": 0.10388105811932806,
+            "status": "ok"
+          }
+        }
+      }
+    },
+    {
+      "threshold": 0.85,
+      "mode": "v2",
+      "errors": 1356,
+      "wrong_num_peak": 0,
+      "accepted_corrupted_wave": 1356,
+      "corrupted_total_wave": 2104,
+      "peak": {
+        "counts": {
+          "tp": 998,
+          "fp": 4,
+          "fn": 12,
+          "proposed": 974,
+          "issued": 922,
+          "matched": 922,
+          "reference": 982,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 42,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 998,
+            "denominator": 1010,
+            "value": 0.9881188118811881,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 998,
+            "denominator": 1002,
+            "value": 0.9960079840319361,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 1996,
+            "denominator": 2012,
+            "value": 0.9920477137176938,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 922,
+            "denominator": 974,
+            "value": 0.946611909650924,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 922,
+            "denominator": 974,
+            "value": 0.946611909650924,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 922,
+            "denominator": 982,
+            "value": 0.9389002036659878,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 922,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 42,
+            "denominator": 974,
+            "value": 0.043121149897330596,
+            "status": "ok"
+          }
+        }
+      },
+      "wave": {
+        "counts": {
+          "tp": 4392,
+          "fp": 0,
+          "fn": 0,
+          "proposed": 4205,
+          "issued": 3452,
+          "matched": 3452,
+          "reference": 4270,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 646,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 4392,
+            "denominator": 4392,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 4392,
+            "denominator": 4392,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 8784,
+            "denominator": 8784,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 3452,
+            "denominator": 4205,
+            "value": 0.8209274673008323,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 3452,
+            "denominator": 4205,
+            "value": 0.8209274673008323,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 3452,
+            "denominator": 4270,
+            "value": 0.8084309133489461,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 3452,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 3452,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 3452,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 3452,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 646,
+            "denominator": 4205,
+            "value": 0.15362663495838288,
+            "status": "ok"
+          }
+        }
+      },
+      "combined": {
+        "counts": {
+          "tp": 5390,
+          "fp": 4,
+          "fn": 12,
+          "proposed": 5179,
+          "issued": 4374,
+          "matched": 4374,
+          "reference": 5252,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 688,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 5390,
+            "denominator": 5402,
+            "value": 0.9977786005183266,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 5390,
+            "denominator": 5394,
+            "value": 0.9992584352984798,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 10780,
+            "denominator": 10796,
+            "value": 0.9985179696183771,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 4374,
+            "denominator": 5179,
+            "value": 0.8445645877582545,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 4374,
+            "denominator": 5179,
+            "value": 0.8445645877582545,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 4374,
+            "denominator": 5252,
+            "value": 0.8328255902513328,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 4374,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 4374,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 4374,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 4374,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 688,
+            "denominator": 5179,
+            "value": 0.132844178412821,
+            "status": "ok"
+          }
+        }
+      }
+    },
+    {
+      "threshold": 0.95,
+      "mode": "v2",
+      "errors": 1134,
+      "wrong_num_peak": 0,
+      "accepted_corrupted_wave": 1134,
+      "corrupted_total_wave": 2104,
+      "peak": {
+        "counts": {
+          "tp": 998,
+          "fp": 4,
+          "fn": 12,
+          "proposed": 974,
+          "issued": 918,
+          "matched": 918,
+          "reference": 982,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 46,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 998,
+            "denominator": 1010,
+            "value": 0.9881188118811881,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 998,
+            "denominator": 1002,
+            "value": 0.9960079840319361,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 1996,
+            "denominator": 2012,
+            "value": 0.9920477137176938,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 918,
+            "denominator": 974,
+            "value": 0.9425051334702259,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 918,
+            "denominator": 974,
+            "value": 0.9425051334702259,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 918,
+            "denominator": 982,
+            "value": 0.9348268839103869,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 918,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 918,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 918,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 918,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 46,
+            "denominator": 974,
+            "value": 0.04722792607802875,
+            "status": "ok"
+          }
+        }
+      },
+      "wave": {
+        "counts": {
+          "tp": 4392,
+          "fp": 0,
+          "fn": 0,
+          "proposed": 4205,
+          "issued": 3228,
+          "matched": 3228,
+          "reference": 4270,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 870,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 4392,
+            "denominator": 4392,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 4392,
+            "denominator": 4392,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 8784,
+            "denominator": 8784,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 3228,
+            "denominator": 4205,
+            "value": 0.7676575505350773,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 3228,
+            "denominator": 4205,
+            "value": 0.7676575505350773,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 3228,
+            "denominator": 4270,
+            "value": 0.7559718969555035,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 3228,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 3228,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 3228,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 3228,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 870,
+            "denominator": 4205,
+            "value": 0.20689655172413793,
+            "status": "ok"
+          }
+        }
+      },
+      "combined": {
+        "counts": {
+          "tp": 5390,
+          "fp": 4,
+          "fn": 12,
+          "proposed": 5179,
+          "issued": 4146,
+          "matched": 4146,
+          "reference": 5252,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 916,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 5390,
+            "denominator": 5402,
+            "value": 0.9977786005183266,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 5390,
+            "denominator": 5394,
+            "value": 0.9992584352984798,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 10780,
+            "denominator": 10796,
+            "value": 0.9985179696183771,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 4146,
+            "denominator": 5179,
+            "value": 0.8005406449121452,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 4146,
+            "denominator": 5179,
+            "value": 0.8005406449121452,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 4146,
+            "denominator": 5252,
+            "value": 0.7894135567402895,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 4146,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 4146,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 4146,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 4146,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 916,
+            "denominator": 5179,
+            "value": 0.17686812125893028,
+            "status": "ok"
+          }
+        }
+      }
+    },
+    {
+      "threshold": null,
+      "mode": "no_rejection",
+      "errors": 2122,
+      "wrong_num_peak": 18,
+      "accepted_corrupted_wave": 2104,
+      "corrupted_total_wave": 2104,
+      "peak": {
+        "counts": {
+          "tp": 998,
+          "fp": 4,
+          "fn": 12,
+          "proposed": 974,
+          "issued": 974,
+          "matched": 960,
+          "reference": 982,
+          "absolute_ms": 248.0,
+          "bad": 4,
+          "unmatched_accepted": 14,
+          "review": 0,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 998,
+            "denominator": 1010,
+            "value": 0.9881188118811881,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 998,
+            "denominator": 1002,
+            "value": 0.9960079840319361,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 1996,
+            "denominator": 2012,
+            "value": 0.9920477137176938,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 974,
+            "denominator": 974,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 974,
+            "denominator": 974,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 960,
+            "denominator": 982,
+            "value": 0.9775967413441955,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 248.0,
+            "denominator": 960,
+            "value": 0.25833333333333336,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 4,
+            "denominator": 960,
+            "value": 0.004166666666666667,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 14,
+            "denominator": 974,
+            "value": 0.014373716632443531,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 18,
+            "denominator": 974,
+            "value": 0.018480492813141684,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 0,
+            "denominator": 974,
+            "value": 0.0,
+            "status": "ok"
+          }
+        }
+      },
+      "wave": {
+        "counts": {
+          "tp": 4392,
+          "fp": 0,
+          "fn": 0,
+          "proposed": 4205,
+          "issued": 4205,
+          "matched": 4205,
+          "reference": 4270,
+          "absolute_ms": 0.0,
+          "bad": 0,
+          "unmatched_accepted": 0,
+          "review": 0,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 4392,
+            "denominator": 4392,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 4392,
+            "denominator": 4392,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 8784,
+            "denominator": 8784,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 4205,
+            "denominator": 4205,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 4205,
+            "denominator": 4205,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 4205,
+            "denominator": 4270,
+            "value": 0.9847775175644028,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 0.0,
+            "denominator": 4205,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 0,
+            "denominator": 4205,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 0,
+            "denominator": 4205,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 0,
+            "denominator": 4205,
+            "value": 0.0,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 0,
+            "denominator": 4205,
+            "value": 0.0,
+            "status": "ok"
+          }
+        }
+      },
+      "combined": {
+        "counts": {
+          "tp": 5390,
+          "fp": 4,
+          "fn": 12,
+          "proposed": 5179,
+          "issued": 5179,
+          "matched": 5165,
+          "reference": 5252,
+          "absolute_ms": 248.0,
+          "bad": 4,
+          "unmatched_accepted": 14,
+          "review": 0,
+          "complete": true
+        },
+        "metrics": {
+          "se": {
+            "numerator": 5390,
+            "denominator": 5402,
+            "value": 0.9977786005183266,
+            "status": "ok"
+          },
+          "ppv": {
+            "numerator": 5390,
+            "denominator": 5394,
+            "value": 0.9992584352984798,
+            "status": "ok"
+          },
+          "f1": {
+            "numerator": 10780,
+            "denominator": 10796,
+            "value": 0.9985179696183771,
+            "status": "ok"
+          },
+          "issued_share": {
+            "numerator": 5179,
+            "denominator": 5179,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "retained": {
+            "numerator": 5179,
+            "denominator": 5179,
+            "value": 1.0,
+            "status": "ok"
+          },
+          "coverage": {
+            "numerator": 5165,
+            "denominator": 5252,
+            "value": 0.9834348819497334,
+            "status": "ok"
+          },
+          "mae": {
+            "numerator": 248.0,
+            "denominator": 5165,
+            "value": 0.048015488867376575,
+            "status": "ok"
+          },
+          "over50": {
+            "numerator": 4,
+            "denominator": 5165,
+            "value": 0.0007744433688286545,
+            "status": "ok"
+          },
+          "unmatched_accepted_share": {
+            "numerator": 14,
+            "denominator": 5179,
+            "value": 0.0027032245607260088,
+            "status": "ok"
+          },
+          "wrong": {
+            "numerator": 18,
+            "denominator": 5179,
+            "value": 0.0034755744352191545,
+            "status": "ok"
+          },
+          "review_share": {
+            "numerator": 0,
+            "denominator": 5179,
+            "value": 0.0,
+            "status": "ok"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,7 +1,8 @@
 import numpy as np
 from scipy import signal
 
-from .visualization import filtered
+from .signal_processing import filtered
+from .structures import Decision
 
 
 def assess(x: np.ndarray, peaks: np.ndarray, fs: int, ppg_ok: bool):
@@ -63,3 +64,42 @@ def decision(i: int, sc: np.ndarray, reasons: np.ndarray, threshold: float) -> s
     if sc[j] >= threshold:
         return "accept"
     return ("left_" if i == j else "right_") + str(reasons[j])
+
+
+def decision_struct(
+    i: int, sc: np.ndarray, reasons: np.ndarray, threshold: float
+) -> Decision:
+    """Типизированное решение legacy-браковщика для границ новых модулей."""
+    label = decision(i, sc, reasons, threshold)
+    score = float(min(sc[i], sc[i + 1]))
+    if label == "accept":
+        return Decision(label="accept", reasons=(), score=score, version="legacy")
+    return Decision(label="reject", reasons=(label,), score=score, version="legacy")
+
+
+def assess_mode(
+    x: np.ndarray,
+    peaks: np.ndarray,
+    fs: int,
+    ppg_ok: bool,
+    mode: str = "legacy",
+    config: dict | None = None,
+    other_peaks: np.ndarray | None = None,
+    breaks: np.ndarray | list[int] | None = None,
+):
+    """Диспетчер браковщика: legacy возвращает баллы по пикам, v2 — интервалы."""
+    if mode == "legacy":
+        return assess(x, peaks, fs, ppg_ok)
+    if mode == "v2":
+        from .interval_rejection import assess_intervals
+
+        return assess_intervals(
+            x,
+            peaks,
+            fs,
+            config,
+            other_peaks=other_peaks,
+            breaks=breaks,
+            ppg_ok=ppg_ok,
+        )
+    raise ValueError(f"Неизвестный режим браковщика: {mode}")

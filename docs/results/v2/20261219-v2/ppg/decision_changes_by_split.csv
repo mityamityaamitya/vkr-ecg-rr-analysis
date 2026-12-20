@@ -1,0 +1,13 @@
+split,method,transition,change_type,change_correct,n_changes,n_windows,n_records
+dev,neurokit,accept->review,restrict,False,25283,123,3
+dev,neurokit,accept->review,restrict,True,39,20,3
+dev,neurokit,review->reject,relabel,none,158,60,3
+dev,xqrs,accept->review,restrict,False,24863,123,3
+dev,xqrs,accept->review,restrict,True,246,34,3
+dev,xqrs,review->reject,relabel,none,137,55,3
+test,neurokit,accept->review,restrict,False,88769,286,7
+test,neurokit,accept->review,restrict,True,575,74,7
+test,neurokit,review->reject,relabel,none,698,195,7
+test,xqrs,accept->review,restrict,False,90583,285,7
+test,xqrs,accept->review,restrict,True,1347,110,7
+test,xqrs,review->reject,relabel,none,373,123,7

@@ -1,0 +1,96 @@
+{
+  "baseline": {
+    "pilot": {
+      "stream_rr": 121673,
+      "stream_accepted": 90045,
+      "stream_review": 0,
+      "stream_reject": 0,
+      "stream_start_or_gap": 0,
+      "by_method": {
+        "xqrs": {
+          "accept": 40478,
+          "review": 0,
+          "reject": 0,
+          "start_or_gap": 0
+        },
+        "neurokit": {
+          "accept": 49567,
+          "review": 0,
+          "reject": 0,
+          "start_or_gap": 0
+        }
+      },
+      "review_share": 0.0
+    },
+    "batch": {
+      "stream_rr": 9425478,
+      "stream_accepted": 7169518,
+      "stream_review": 0,
+      "stream_reject": 0,
+      "stream_start_or_gap": 0,
+      "by_method": {
+        "xqrs": {
+          "accept": 3181787,
+          "review": 0,
+          "reject": 0,
+          "start_or_gap": 0
+        },
+        "neurokit": {
+          "accept": 3987731,
+          "review": 0,
+          "reject": 0,
+          "start_or_gap": 0
+        }
+      },
+      "review_share": 0.0
+    },
+    "group_overlap": []
+  },
+  "candidate": {
+    "pilot": {
+      "stream_rr": 121673,
+      "stream_accepted": 56888,
+      "stream_review": 64559,
+      "stream_reject": 226,
+      "stream_start_or_gap": 0,
+      "by_method": {
+        "xqrs": {
+          "accept": 27159,
+          "review": 33586,
+          "reject": 79,
+          "start_or_gap": 0
+        },
+        "neurokit": {
+          "accept": 29729,
+          "review": 30973,
+          "reject": 147,
+          "start_or_gap": 0
+        }
+      },
+      "review_share": 0.5305942978310718
+    },
+    "batch": {
+      "stream_rr": 9425478,
+      "stream_accepted": 5578227,
+      "stream_review": 3723024,
+      "stream_reject": 124227,
+      "stream_start_or_gap": 0,
+      "by_method": {
+        "xqrs": {
+          "accept": 2556338,
+          "review": 2213073,
+          "reject": 45107,
+          "start_or_gap": 0
+        },
+        "neurokit": {
+          "accept": 3021889,
+          "review": 1509951,
+          "reject": 79120,
+          "start_or_gap": 0
+        }
+      },
+      "review_share": 0.39499577634152877
+    },
+    "group_overlap": []
+  }
+}

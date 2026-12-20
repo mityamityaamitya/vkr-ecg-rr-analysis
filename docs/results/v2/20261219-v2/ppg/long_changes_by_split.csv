@@ -1,0 +1,9 @@
+split,method,transition,change_type,n_changes,n_segments,n_records
+dev,neurokit,accept->review,restrict,9956,66,3
+dev,neurokit,review->reject,relabel,5,4,2
+dev,xqrs,accept->review,restrict,9847,64,3
+dev,xqrs,review->reject,relabel,4,4,2
+test,neurokit,accept->review,restrict,152059,145,7
+test,neurokit,review->reject,relabel,72,32,7
+test,xqrs,accept->review,restrict,150703,142,7
+test,xqrs,review->reject,relabel,32,23,6
