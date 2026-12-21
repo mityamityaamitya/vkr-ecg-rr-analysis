@@ -269,8 +269,11 @@ def test_threshold_selection_criterion():
 
 
 def test_frozen_params_and_criterion_files():
-    criterion_path = ROOT / "results/v2/20261219-v2/ppg/threshold_criterion.json"
-    frozen_path = ROOT / "results/v2/20261219-v2/ppg/frozen_params.json"
+    folder = ROOT / "results/v2/20261219-v2/ppg"
+    if not folder.exists():
+        folder = ROOT / "docs/results/v2/20261219-v2/ppg"
+    criterion_path = folder / "threshold_criterion.json"
+    frozen_path = folder / "frozen_params.json"
     assert criterion_path.exists()
     assert frozen_path.exists()
     criterion = json.loads(criterion_path.read_text())
