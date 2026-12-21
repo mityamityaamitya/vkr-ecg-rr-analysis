@@ -63,7 +63,17 @@ def test_manifest_per_stage_and_isolation(tmp_path, monkeypatch):
     )
     try:
         root = tmp_path / "run"
-        cli.main(["pilot", "--results-dir", str(root), "--run-id", "r1"])
+        cli.main(
+            [
+                "pilot",
+                "--results-dir",
+                str(root),
+                "--run-id",
+                "r1",
+                "--rejection-mode",
+                "legacy",
+            ]
+        )
         cli.main(
             [
                 "pilot",
@@ -81,7 +91,8 @@ def test_manifest_per_stage_and_isolation(tmp_path, monkeypatch):
         assert baseline["stage"] == "baseline"
         assert baseline["rejection_mode"] == "legacy"
         assert candidate["stage"] == "candidate"
-        assert candidate["rejection_mode"] == "v2"
+        assert candidate["rejection_mode"] == "v2_auto"
+        assert candidate["requested_rejection_mode"] == "v2"
         assert set(summary["stages"]) == {"baseline", "candidate"}
         assert summary["last_stage"] == "candidate"
         assert summary["stages"]["baseline"]["manifest"].endswith(
@@ -97,7 +108,7 @@ def test_manifest_per_stage_and_isolation(tmp_path, monkeypatch):
         assert "legacy" in b.read_text()
         assert "v2" in c.read_text()
         assert calls.count((True, 5, "legacy")) == 1
-        assert calls.count((True, 5, "v2")) == 1
+        assert calls.count((True, 5, "v2_auto")) == 1
     finally:
         data.RESULTS, data.T, data.F, data.SIGNALS = old
 

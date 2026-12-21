@@ -93,7 +93,13 @@ def write_manifest(
     checks: dict[str, Any],
     data_volume: dict[str, Any],
     started_at: str,
-    rejection_mode: str = "legacy",
+    rejection_mode: str = "v2_ecg",
+    requested_rejection_mode: str | None = None,
+    threshold: float | None = None,
+    ppg_mode: str | None = None,
+    detectors: list[str] | None = None,
+    version: str | None = None,
+    counters: dict[str, Any] | None = None,
     results_path: Path | None = None,
     stage: str | None = None,
 ) -> Path:
@@ -115,6 +121,18 @@ def write_manifest(
         "started_at": started_at,
         "finished_at": datetime.now(timezone.utc).isoformat(),
     }
+    if requested_rejection_mode is not None:
+        manifest["requested_rejection_mode"] = requested_rejection_mode
+    if threshold is not None:
+        manifest["threshold"] = threshold
+    if ppg_mode is not None:
+        manifest["ppg_mode"] = ppg_mode
+    if detectors is not None:
+        manifest["detectors"] = detectors
+    if version is not None:
+        manifest["version"] = version
+    if counters is not None:
+        manifest["counters"] = counters
     if stage is not None:
         manifest["stage"] = stage
     if results_path is not None:
@@ -157,6 +175,12 @@ def write_summary_manifest(
         "status": stage_manifest.get("status"),
         "action": stage_manifest.get("action"),
         "rejection_mode": stage_manifest.get("rejection_mode"),
+        "requested_rejection_mode": stage_manifest.get("requested_rejection_mode"),
+        "threshold": stage_manifest.get("threshold"),
+        "ppg_mode": stage_manifest.get("ppg_mode"),
+        "detectors": stage_manifest.get("detectors"),
+        "version": stage_manifest.get("version"),
+        "counters": stage_manifest.get("counters"),
         "config_sha256": stage_manifest.get("config_sha256"),
         "started_at": stage_manifest.get("started_at"),
         "finished_at": stage_manifest.get("finished_at"),

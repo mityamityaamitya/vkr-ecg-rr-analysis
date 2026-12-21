@@ -468,6 +468,23 @@ def test_evaluate_review_not_issued():
     assert main["review_share"] == pytest.approx(1 / 3)
 
 
+def test_validate_results_missing_score():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "validate_results", ROOT / "scripts/validate_results.py"
+    )
+    assert spec is not None and spec.loader is not None
+    vr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vr)
+    vr.check_v2_decision("review", None, 0.75, 0.35, "x", "insufficient_context")
+    vr.check_v2_decision("reject", None, 0.75, 0.35, "x", "flat|insufficient_context")
+    with pytest.raises(ValueError):
+        vr.check_v2_decision("accept", None, 0.75, 0.35, "x", "insufficient_context")
+    with pytest.raises(ValueError):
+        vr.check_v2_decision("review", None, 0.75, 0.35, "x", "")
+
+
 def test_validate_results_v2(tmp_path):
     import importlib.util
 

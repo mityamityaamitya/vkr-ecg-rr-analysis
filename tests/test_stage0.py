@@ -182,15 +182,18 @@ def test_cli_pilot_stage_dirs(tmp_path, monkeypatch):
     try:
         root = tmp_path / "run"
         cli.main(["pilot", "--results-dir", str(root), "--run-id", "r1"])
-        assert calls["run"] == (True, 5, "legacy")
+        assert calls["run"] == (True, 5, "v2_ecg")
         assert calls["report"] == "pilot"
-        assert (root / "baseline/tables/pilot_summary.csv").exists()
+        assert (root / "candidate/tables/pilot_summary.csv").exists()
         assert (root / "manifest.json").exists()
-        assert not (root / "candidate").exists()
+        assert not (root / "baseline").exists()
         manifest = json.loads((root / "manifest.json").read_text())
         assert manifest["run_id"] == "r1"
         assert manifest["action"] == "pilot"
-        assert manifest["rejection_mode"] == "legacy"
+        assert manifest["rejection_mode"] == "v2_ecg"
+        assert manifest["threshold"] == 0.65
+        assert manifest["ppg_mode"] == "off"
+        assert manifest["version"] == "v2"
     finally:
         data.RESULTS, data.T, data.F, data.SIGNALS = old
 
@@ -266,11 +269,12 @@ def test_v2_mode_stage_dirs(tmp_path, monkeypatch):
                 "v2",
             ]
         )
-        assert calls["run"] == (True, 5, "v2")
+        assert calls["run"] == (True, 5, "v2_auto")
         assert calls["report"] == "pilot"
         assert (root / "candidate/tables/pilot_summary.csv").exists()
         assert not (root / "baseline").exists()
         manifest = json.loads((root / "manifest.json").read_text())
-        assert manifest["rejection_mode"] == "v2"
+        assert manifest["rejection_mode"] == "v2_auto"
+        assert manifest["requested_rejection_mode"] == "v2"
     finally:
         data.RESULTS, data.T, data.F, data.SIGNALS = old
