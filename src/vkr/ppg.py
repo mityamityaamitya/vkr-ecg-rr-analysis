@@ -16,7 +16,23 @@ from typing import Any
 import numpy as np
 from scipy import signal
 
+from .quality import quality
 from .signal_processing import filtered
+
+
+def ppg_quality_ok(x: np.ndarray, fs: int, config: dict[str, Any]) -> bool:
+    """Пригодность канала PPG по оценке качества окна (категория clean)."""
+    arr = np.asarray(x)
+    if arr.ndim < 2 or arr.shape[1] < 2:
+        return False
+    return bool(quality(arr[:, 1], fs, 1, config)["category"] == "clean")
+
+
+def pulse_assignment_unique(info: dict[str, Any]) -> bool:
+    """Инвариант: один импульс PPG назначен не более чем одному пику ЭКГ."""
+    assigned = np.asarray(info.get("assigned", []), dtype=int)
+    used = assigned[assigned >= 0]
+    return len(used) == len(set(used.tolist()))
 
 
 def _pulse_peaks(y: np.ndarray, fs: int, p: dict[str, Any], sign: int) -> np.ndarray:
@@ -147,9 +163,12 @@ def _assign_pulses(
     }
 
 
-def _empty_info(reason: str, n_peaks: int) -> dict[str, Any]:
+def _empty_info(
+    reason: str, n_peaks: int, *, requested: bool = False
+) -> dict[str, Any]:
     return {
         "available": False,
+        "requested": bool(requested),
         "pulses": np.array([], dtype=int),
         "assigned": np.full(n_peaks, -1, dtype=int),
         "delays": np.full(n_peaks, np.nan),
@@ -174,27 +193,38 @@ def analyze_ppg(
     fs: int,
     p: dict[str, Any],
     ppg_ok: bool,
+    requested: bool | None = None,
 ) -> dict[str, Any]:
-    """Глобальный анализ PPG: импульсы, задержка, надёжность и назначение 1:1."""
+    """Глобальный анализ PPG: импульсы, задержка, надёжность и назначение 1:1.
+
+    ``requested`` — запрошена ли PPG режимом; по умолчанию совпадает с
+    ``ppg_ok`` для обратной совместимости. Если PPG запрошена, но канал
+    непригоден (``ppg_ok=False``), возвращается ``available=False`` с
+    причиной ``ppg_ok_false`` — решение остаётся за ЭКГ.
+    """
     peaks = np.asarray(peaks, dtype=int)
+    if requested is None:
+        requested = bool(ppg_ok)
+    if not requested:
+        return _empty_info("not_requested", len(peaks), requested=False)
     if not ppg_ok or x.ndim < 2 or x.shape[1] < 2:
-        return _empty_info("ppg_ok_false", len(peaks))
+        return _empty_info("ppg_ok_false", len(peaks), requested=True)
     ppg = x[:, 1]
     finite = np.isfinite(ppg)
     if finite.mean() < 0.5:
-        return _empty_info("missing", len(peaks))
+        return _empty_info("missing", len(peaks), requested=True)
     zf = ppg[finite]
     if len(zf) < 3 or float(np.std(zf)) <= 0:
-        return _empty_info("flat", len(peaks))
+        return _empty_info("flat", len(peaks), requested=True)
     band = [float(p["ppg_band"][0]), min(float(p["ppg_band"][1]), fs * 0.45)]
     if band[1] <= band[0]:
-        return _empty_info("band", len(peaks))
+        return _empty_info("band", len(peaks), requested=True)
     y = filtered(ppg, fs, band)
     if not np.isfinite(y).all():
-        return _empty_info("nan", len(peaks))
+        return _empty_info("nan", len(peaks), requested=True)
     yf = y[np.isfinite(y)]
     if len(yf) < 3 or float(np.std(yf)) <= 0:
-        return _empty_info("flat", len(peaks))
+        return _empty_info("flat", len(peaks), requested=True)
     best: dict[str, Any] | None = None
     for sign in (1, -1):
         pulses = _pulse_peaks(y, fs, p, sign)
@@ -221,7 +251,8 @@ def analyze_ppg(
         if key_new > key_best:
             best = info
     if best is None:
-        return _empty_info("few_pulses", len(peaks))
+        return _empty_info("few_pulses", len(peaks), requested=True)
+    best["requested"] = True
     return best
 
 

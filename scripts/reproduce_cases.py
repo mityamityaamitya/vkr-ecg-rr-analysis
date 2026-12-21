@@ -22,13 +22,12 @@ import numpy as np
 
 from vkr.data import header, read
 from vkr.detection import artificial, detect, intervals
-from vkr.interval_rejection import assess_intervals
-from vkr.rejection import assess, decision
+from vkr.rejection import assess, assess_intervals_for_mode, decision
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT.parent / "data"
 TABLES = ROOT / "results/tables"
-OUT = ROOT / "results/v2/20261219-v2/repro"
+OUT = ROOT / "results/next/20261220-stage1/repro"
 CONFIG = json.loads((ROOT / "configs/base.json").read_text())
 V2_CONFIG = json.loads((ROOT / "configs/v2.json").read_text())
 THRESHOLD = float(CONFIG["threshold"])
@@ -97,6 +96,97 @@ def longest_identical_run(y: np.ndarray) -> tuple[int, int]:
     return int(lengths[k]), int(starts[k])
 
 
+OLD_HARD_REASONS = frozenset(
+    {
+        "flat",
+        "near_constant",
+        "low_variability",
+        "saturation",
+        "internal_candidate",
+        "extra_peak",
+    }
+)
+OLD_REVIEW_REASONS = frozenset(
+    {
+        "near_double_rr",
+        "detector_disagreement",
+        "neighbor_deficit",
+        "short_pair_sum",
+        "ppg_inconsistent",
+        "ppg_missed_pulse",
+        "edge_peak",
+        "weak_internal_candidate",
+        "low_shape_score",
+        "borderline_score",
+    }
+)
+
+
+def old_v2_decision(
+    reasons: list[str] | tuple[str, ...],
+    score: float | None,
+    legacy_score: float | None,
+) -> tuple[str, float, str]:
+    """Восстановить решение v2 до исправления None -> shape_score=1.0.
+
+    Нужно только для таблицы «раньше → теперь»; в логике решения не участвует.
+    """
+    params = V2_CONFIG["rejection_v2"]
+    rs = [r for r in reasons if r != "insufficient_context"]
+    if legacy_score is not None:
+        old_score = float(score) if score is not None else float(legacy_score)
+    else:
+        components: list[float] = []
+        if any(
+            r in {"flat", "near_constant", "low_variability", "saturation"} for r in rs
+        ):
+            components.append(0.0)
+        else:
+            components.append(1.0)
+        if any(
+            r
+            in {
+                "near_double_rr",
+                "detector_disagreement",
+                "short_pair_sum",
+                "neighbor_deficit",
+            }
+            for r in rs
+        ):
+            components.append(0.5)
+        else:
+            components.append(1.0)
+        if "internal_candidate" in rs:
+            components.append(0.0)
+        elif "weak_internal_candidate" in rs:
+            components.append(0.5)
+        else:
+            components.append(1.0)
+        components.append(0.0 if "extra_peak" in rs else 1.0)
+        if "ppg_inconsistent" in rs or (
+            "ppg_missed_pulse" in rs and "internal_candidate" not in rs
+        ):
+            components.append(0.5)
+        else:
+            components.append(1.0)
+        components.append(0.5 if "edge_peak" in rs else 1.0)
+        components.append(1.0)  # старая подстановка shape_score=1.0
+        old_score = float(min(components))
+    if any(r in OLD_HARD_REASONS for r in rs):
+        old_decision = "reject"
+    elif any(r in OLD_REVIEW_REASONS for r in rs):
+        old_decision = "review"
+    elif old_score < float(params["reject_threshold"]):
+        old_decision = "reject"
+    elif old_score < float(params["accept_threshold"]):
+        old_decision = "review"
+        if "borderline_score" not in rs:
+            rs = [*rs, "borderline_score"]
+    else:
+        old_decision = "accept"
+    return old_decision, old_score, "|".join(rs)
+
+
 def reconstruct_long_case(case: dict, stream: list[dict]) -> dict:
     """Повторяет блокировку experiment.blocks и решение legacy на сохранённых пиках."""
     fs = case["fs"]
@@ -157,10 +247,11 @@ def reconstruct_long_case(case: dict, stream: list[dict]) -> dict:
         np.array([int(r["sample"]) for r in method_rows(stream, other)]) - offset
     )
     second_count = int(((other_samples > r0) & (other_samples < r1)).sum())
-    v2_results = assess_intervals(
+    v2_results = assess_intervals_for_mode(
         x,
         peaks,
         fs,
+        "v2_ecg",
         V2_CONFIG,
         other_peaks=other_samples - a,
         ppg_ok=False,
@@ -192,6 +283,8 @@ def reconstruct_long_case(case: dict, stream: list[dict]) -> dict:
         "v2_reasons": "|".join(v2.decision.reasons) if v2 else "",
         "v2_legacy_score": v2.legacy_score if v2 else None,
         "v2_ppg_available": v2.ppg_available if v2 else None,
+        "v2_ppg_requested": v2.ppg_requested if v2 else None,
+        "v2_ppg_influenced": v2.ppg_influenced if v2 else None,
     }
 
 
@@ -269,11 +362,14 @@ def plot_long_case(result: dict, stream: list[dict], out_dir: Path) -> None:
     flat_start = result["flat_start"]
     flat_s = result["flat_s"]
     rr_s = (r1 - r0) / fs
+    v2_score_text = (
+        f"{result['v2_score']:.4f}" if result["v2_score"] is not None else "нет оценки"
+    )
     v2_text = (
-        f"v2: {result['v2_decision']} (балл {result['v2_score']:.4f}, "
+        f"v2_ecg: {result['v2_decision']} (балл {v2_score_text}, "
         f"причины {result['v2_reasons']})"
         if result["v2_decision"]
-        else "v2: нет"
+        else "v2_ecg: нет"
     )
     info = (
         f"RR {rr_s:.3f} с; legacy: {result['decision']} "
@@ -355,6 +451,15 @@ def make_ecg(fs: int, seconds: int, peaks: np.ndarray) -> np.ndarray:
     for p in peaks:
         y += np.exp(-0.5 * ((t - p) / (0.022 * fs)) ** 2)
         y += 0.18 * np.exp(-0.5 * ((t - p - 0.24 * fs) / (0.05 * fs)) ** 2)
+    return y[:, None]
+
+
+def make_three_pulse_ecg(fs: int) -> np.ndarray:
+    """Две секунды ЭКГ из трёх гауссовых импульсов 0.4, 1.0 и 1.6 с."""
+    t = np.arange(2 * fs)
+    y = np.zeros(len(t))
+    for center in (0.4, 1.0, 1.6):
+        y += np.exp(-0.5 * ((t - center * fs) / (0.022 * fs)) ** 2)
     return y[:, None]
 
 
@@ -494,6 +599,136 @@ def build_synthetic_cases(fs: int) -> list[dict]:
             "notes": "первый и последний пики ближе 0.12 с к краю блока",
         }
     )
+
+    # Сценарии этапа 1.1.
+    x3 = make_three_pulse_ecg(fs)
+    p3 = np.array([int(round(0.4 * fs)), int(round(1.6 * fs))])
+    cases.append(
+        {
+            "name": "three_pulses_extreme_peaks",
+            "x": x3,
+            "truth": np.array([p3[0], fs, p3[1]]),
+            "proposals": p3,
+            "suspicious": [
+                {
+                    "pair": 0,
+                    "label": "три гауссовых импульса: переданы только крайние пики, RR 1200 мс",
+                }
+            ],
+            "notes": (
+                "fs 100/125: центры 0.4, 1.0, 1.6 с, sigma 0.022 с; "
+                "второй детектор и PPG не переданы"
+            ),
+        }
+    )
+
+    base_peaks = np.array(
+        [100, 180, 260, 340, 420, 500, 580, 660, 740, 900, 980, 1060, 1140, 1220]
+    )
+    peaks_long = np.round(base_peaks * fs / 100).astype(int)
+    x_long = make_ecg(fs, 15, peaks_long)
+    cases.append(
+        {
+            "name": "long_rr_with_normal_neighbors",
+            "x": x_long,
+            "truth": peaks_long,
+            "proposals": peaks_long,
+            "suspicious": [
+                {"pair": 7, "label": "соседний нормальный RR 800 мс"},
+                {"pair": 8, "label": "длинный RR 1600 мс без потери сигнала"},
+                {"pair": 9, "label": "соседний нормальный RR 800 мс"},
+            ],
+            "notes": "парный контроль: длинный RR 1.6 с с соседями 0.8 с",
+        }
+    )
+
+    p_short = np.array([int(0.5 * fs), int(1.3 * fs)])
+    cases.append(
+        {
+            "name": "short_segment",
+            "x": make_ecg(fs, 3, p_short),
+            "truth": p_short,
+            "proposals": p_short,
+            "suspicious": [{"pair": 0, "label": "короткий сегмент 3 с, два пика"}],
+            "notes": "короткий сегмент: недостаточно контекста для legacy_score",
+        }
+    )
+
+    p_short_long = np.array([int(0.5 * fs), int(2.1 * fs)])
+    cases.append(
+        {
+            "name": "short_segment_long_rr",
+            "x": make_ecg(fs, 4, p_short_long),
+            "truth": p_short_long,
+            "proposals": p_short_long,
+            "suspicious": [
+                {"pair": 0, "label": "короткий сегмент 4 с, длинный RR 1600 мс"}
+            ],
+            "notes": "короткий сегмент с длинным RR: дефицит соседей",
+        }
+    )
+
+    p_flat = np.array(
+        [int(1.0 * fs), int(3.0 * fs), int(5.0 * fs), int(7.0 * fs), int(9.0 * fs)]
+    )
+    x_flat = make_ecg(fs, 10, p_flat)
+    x_flat[int(1.5 * fs) : int(2.6 * fs), 0] = 0.5
+    cases.append(
+        {
+            "name": "flat_line",
+            "x": x_flat,
+            "truth": p_flat,
+            "proposals": p_flat,
+            "suspicious": [{"pair": 0, "label": "плоская линия внутри RR"}],
+            "notes": "плоский участок 1.1 с внутри первого интервала",
+        }
+    )
+
+    x_nan = x.copy()
+    x_nan[int(truth[5]) + 1, 0] = np.nan
+    cases.append(
+        {
+            "name": "gap_nan",
+            "x": x_nan,
+            "truth": truth,
+            "proposals": truth,
+            "suspicious": [
+                {"pair": 5, "label": "пропуск NaN внутри RR: разрыв не в proposed"}
+            ],
+            "notes": "NaN в одном отсчёте; интервал через разрыв не строится",
+        }
+    )
+
+    cases.append(
+        {
+            "name": "gap_breaks",
+            "x": x,
+            "truth": truth,
+            "proposals": truth,
+            "breaks": [int(truth[5]) + 1],
+            "suspicious": [
+                {"pair": 5, "label": "явный разрыв breaks внутри RR: разрыв отдельно"}
+            ],
+            "notes": "breaks задан отдельно; интервал через разрыв не строится",
+        }
+    )
+
+    if fs == 125:
+        cases.append(
+            {
+                "name": "artificial_125_deleted_peak_10",
+                "x": x,
+                "truth": truth,
+                "proposals": np.delete(truth, 10),
+                "suspicious": [
+                    {
+                        "pair": 9,
+                        "label": "artificial(125, 30): удалён пик 10, RR 1600 мс",
+                    }
+                ],
+                "notes": "удалён пик 10 из artificial(125, 30); соседи не изменены",
+            }
+        )
     return cases
 
 
@@ -503,26 +738,54 @@ def evaluate_synthetic(case: dict, fs: int) -> dict:
         decision(i, sc, reasons, THRESHOLD) for i in range(len(case["proposals"]) - 1)
     ]
     accepted = sum(d == "accept" for d in decisions)
-    v2_results = assess_intervals(case["x"], case["proposals"], fs, V2_CONFIG)
+    ix_legacy, _ = intervals(case["proposals"], case["x"][:, 0], fs)
+    ix_legacy_set = set(int(i) for i in ix_legacy)
+    v2_results = assess_intervals_for_mode(
+        case["x"],
+        case["proposals"],
+        fs,
+        "v2_ecg",
+        V2_CONFIG,
+        breaks=case.get("breaks"),
+        ppg_ok=False,
+    )
+    by_pair = {(int(r.start), int(r.end)): r for r in v2_results}
     v2_decisions = [r.decision.label for r in v2_results]
     v2_accepted = sum(d == "accept" for d in v2_decisions)
     v2_review = sum(d == "review" for d in v2_decisions)
     v2_rejected = sum(d == "reject" for d in v2_decisions)
     for item in case["suspicious"]:
         i = item["pair"]
-        item["score"] = float(min(sc[i], sc[i + 1]))
-        item["decision"] = decisions[i]
-        item["start"] = int(case["proposals"][i])
-        item["end"] = int(case["proposals"][i + 1])
-        item["duration_s"] = (item["end"] - item["start"]) / fs
-        r = v2_results[i]
-        item["v2_decision"] = r.decision.label
-        item["v2_score"] = (
-            float(r.decision.score) if r.decision.score is not None else None
-        )
-        item["v2_reasons"] = "|".join(r.decision.reasons)
-        item["v2_legacy_score"] = r.legacy_score
-        item["v2_ppg_available"] = r.ppg_available
+        start = int(case["proposals"][i])
+        end = int(case["proposals"][i + 1])
+        item["start"] = start
+        item["end"] = end
+        item["duration_s"] = (end - start) / fs
+        if i in ix_legacy_set:
+            item["score"] = float(min(sc[i], sc[i + 1]))
+            item["decision"] = decisions[i]
+        else:
+            item["score"] = None
+            item["decision"] = "start_or_gap"
+        r = by_pair.get((start, end))
+        if r is None:
+            item["v2_decision"] = "break"
+            item["v2_score"] = None
+            item["v2_reasons"] = "gap"
+            item["v2_legacy_score"] = None
+            item["v2_ppg_available"] = False
+            item["v2_ppg_requested"] = False
+            item["v2_ppg_influenced"] = False
+        else:
+            item["v2_decision"] = r.decision.label
+            item["v2_score"] = (
+                float(r.decision.score) if r.decision.score is not None else None
+            )
+            item["v2_reasons"] = "|".join(r.decision.reasons)
+            item["v2_legacy_score"] = r.legacy_score
+            item["v2_ppg_available"] = r.ppg_available
+            item["v2_ppg_requested"] = r.ppg_requested
+            item["v2_ppg_influenced"] = r.ppg_influenced
     return {
         "case": case,
         "decisions": decisions,
@@ -546,9 +809,13 @@ def plot_synthetic(result: dict, fs: int, out_dir: Path) -> None:
     half = max(2 * fs, (first["end"] - first["start"]) / 2 + fs)
     z0 = max(0, int(center - half))
     z1 = min(len(x), int(center + half))
+
+    def _fmt_score(value):
+        return f"{value:.4f}" if value is not None else "нет оценки"
+
     text = "\n".join(
-        f"пара {s['pair']}: legacy {s['decision']} ({s['score']:.4f}); "
-        f"v2 {s['v2_decision']} ({s['v2_score']:.4f}, {s['v2_reasons']})"
+        f"пара {s['pair']}: legacy {s['decision']} ({_fmt_score(s['score'])}); "
+        f"v2_ecg {s['v2_decision']} ({_fmt_score(s['v2_score'])}, {s['v2_reasons']})"
         for s in suspicious
     )
     text += (
@@ -565,14 +832,14 @@ def plot_synthetic(result: dict, fs: int, out_dir: Path) -> None:
             truth_plot = truth[(truth >= z0) & (truth <= z1)]
             prop_plot = proposals[(proposals >= z0) & (proposals <= z1)]
             suffix = "zoom"
-            title = f"artificial({fs}, 30) / {case['name']} — крупный фрагмент"
+            title = f"{case['name']} · {fs} Гц · крупный фрагмент"
         else:
             t_plot = t
             y_plot = x[:, 0]
             truth_plot = truth
             prop_plot = proposals
             suffix = "overview"
-            title = f"artificial({fs}, 30) / {case['name']} — общий вид"
+            title = f"{case['name']} · {fs} Гц · общий вид"
         fig, ax = plt.subplots(figsize=(13, 4.2))
         ax.plot(t_plot, y_plot, lw=0.8, color="#3d5a80", label="ЭКГ (исходная)")
         for idx, s in enumerate(suspicious):
@@ -592,7 +859,7 @@ def plot_synthetic(result: dict, fs: int, out_dir: Path) -> None:
                 s=42,
                 facecolors="none",
                 edgecolors="green",
-                label="истина (известна)",
+                label="заданные пики",
                 zorder=3,
             )
         if len(prop_plot):
@@ -602,26 +869,45 @@ def plot_synthetic(result: dict, fs: int, out_dir: Path) -> None:
                 marker="o",
                 s=18,
                 color="crimson",
-                label="предложения (испорченный список)",
+                label="пики на входе фильтра",
                 zorder=4,
             )
         ax.set_xlabel("Время, с")
         ax.set_ylabel("ЭКГ, мВ")
         ax.grid(alpha=0.2)
-        ax.set_title(title, fontsize=10)
-        ax.legend(loc="upper right", fontsize=7, ncol=2)
-        ax.text(
-            0.01,
-            0.98,
-            text,
-            transform=ax.transAxes,
-            va="top",
+        if case["name"] == "three_pulses_extreme_peaks":
+            title = f"Пропущен средний удар · ЭКГ, {fs} Гц"
+            duration_ms = round((first["end"] - first["start"]) * 1000 / fs)
+            decision = {
+                "review": "нужна проверка",
+                "accept": "принят",
+                "reject": "отклонён",
+            }[first["v2_decision"]]
+            caption = f"Вместо двух интервалов по 600 мс фильтр видит один в {duration_ms} мс. Решение — {decision}."
+            ax.annotate(
+                "Пропущенный пик",
+                xy=(1, 1),
+                xytext=(1.11, 0.77),
+                arrowprops={"arrowstyle": "->", "color": "#394e67"},
+                color="#243b55",
+            )
+        else:
+            caption = case["notes"] + "\n" + text
+        ax.set_title(title, fontsize=12, pad=34)
+        ax.legend(
+            loc="lower center",
+            bbox_to_anchor=(0.5, 1.01),
             fontsize=8,
-            bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "0.7"},
+            ncol=4,
+            frameon=False,
         )
-        fig.suptitle(case["notes"], fontsize=9)
-        fig.tight_layout()
-        fig.savefig(out_dir / f"synthetic_{fs}_{case['name']}_{suffix}.png", dpi=120)
+        ax.text(0, -0.24, caption, transform=ax.transAxes, va="top", fontsize=9)
+        fig.savefig(
+            out_dir / f"synthetic_{fs}_{case['name']}_{suffix}.png",
+            dpi=120,
+            bbox_inches="tight",
+            pad_inches=0.18,
+        )
         plt.close(fig)
 
     draw(False)
@@ -629,6 +915,31 @@ def plot_synthetic(result: dict, fs: int, out_dir: Path) -> None:
 
 
 def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--run-id",
+        default="20261220-stage1",
+        help="Идентификатор прогона для results/next/<run_id>/repro",
+    )
+    parser.add_argument(
+        "--out-dir",
+        default=None,
+        help="Каталог вывода (по умолчанию results/next/<run_id>/repro)",
+    )
+    parser.add_argument(
+        "--print-table",
+        action="store_true",
+        help="Напечатать таблицу «вход → раньше → теперь → причина»",
+    )
+    args = parser.parse_args()
+    global OUT
+    OUT = (
+        Path(args.out_dir)
+        if args.out_dir
+        else ROOT / "results/next" / args.run_id / "repro"
+    )
     OUT.mkdir(parents=True, exist_ok=True)
     rows: list[dict] = []
 
@@ -637,6 +948,17 @@ def main() -> None:
         result = reconstruct_long_case(case, stream)
         plot_long_case(result, stream, OUT)
         rr_s = (result["r1"] - result["r0"]) / case["fs"]
+        old_v2_dec, old_v2_score, old_v2_reasons = old_v2_decision(
+            result["v2_reasons"].split("|") if result["v2_reasons"] else [],
+            result["v2_score"],
+            result["v2_legacy_score"],
+        )
+        reason = (
+            f"плоский участок {result['flat_s']:.2f} с; "
+            f"причины v2_ecg: {result['v2_reasons'] or 'accept'}"
+            if result["flat_s"] >= 1.0
+            else f"причины v2_ecg: {result['v2_reasons'] or 'accept'}"
+        )
         rows.append(
             {
                 "case": case["segment"],
@@ -653,6 +975,26 @@ def main() -> None:
                 "saved_score": result["saved_score"],
                 "saved_decision": result["saved_decision"],
                 "redetect_matches_saved": result["redetect_matches"],
+                "old_decision": result["decision"],
+                "old_score": round(result["score"], 4),
+                "old_v2_decision": old_v2_dec,
+                "old_v2_score": round(old_v2_score, 4),
+                "old_v2_reasons": old_v2_reasons,
+                "new_decision": result["v2_decision"],
+                "new_score": (
+                    round(result["v2_score"], 4)
+                    if result["v2_score"] is not None
+                    else None
+                ),
+                "new_reasons": result["v2_reasons"],
+                "legacy_score": (
+                    round(result["v2_legacy_score"], 4)
+                    if result["v2_legacy_score"] is not None
+                    else None
+                ),
+                "ppg_requested": result["v2_ppg_requested"],
+                "ppg_available": result["v2_ppg_available"],
+                "ppg_influenced": result["v2_ppg_influenced"],
                 "v2_decision": result["v2_decision"],
                 "v2_score": (
                     round(result["v2_score"], 4)
@@ -669,10 +1011,11 @@ def main() -> None:
                 "v2_accepted": None,
                 "v2_review": None,
                 "v2_rejected": None,
+                "reason": reason,
                 "notes": (
                     f"RR {rr_s:.3f} с; плоский участок {result['flat_s']:.2f} с; "
                     f"предложений второго детектора: {result['second_count']}; "
-                    f"v2 {result['v2_decision']} ({result['v2_reasons']})"
+                    f"v2_ecg {result['v2_decision']} ({result['v2_reasons']})"
                 ),
             }
         )
@@ -685,6 +1028,22 @@ def main() -> None:
                 flat_len, _ = longest_identical_run(
                     case["x"][item["start"] : item["end"] + 1, 0]
                 )
+                old_score = (
+                    round(item["score"], 4) if item["score"] is not None else None
+                )
+                new_score = (
+                    round(item["v2_score"], 4) if item["v2_score"] is not None else None
+                )
+                legacy_score = (
+                    round(item["v2_legacy_score"], 4)
+                    if item["v2_legacy_score"] is not None
+                    else None
+                )
+                old_v2_dec, old_v2_score, old_v2_reasons = old_v2_decision(
+                    item["v2_reasons"].split("|") if item["v2_reasons"] else [],
+                    item["v2_score"],
+                    item["v2_legacy_score"],
+                )
                 rows.append(
                     {
                         "case": f"artificial_{fs}_{case['name']}",
@@ -694,33 +1053,41 @@ def main() -> None:
                         "start": item["start"],
                         "end": item["end"],
                         "duration_s": round(item["duration_s"], 3),
-                        "score": round(item["score"], 4),
+                        "score": old_score,
                         "decision": item["decision"],
                         "flat_s": round(flat_len / fs, 3),
                         "second_detector_proposals": None,
                         "saved_score": None,
                         "saved_decision": None,
                         "redetect_matches_saved": None,
+                        "old_decision": item["decision"],
+                        "old_score": old_score,
+                        "old_v2_decision": old_v2_dec,
+                        "old_v2_score": round(old_v2_score, 4),
+                        "old_v2_reasons": old_v2_reasons,
+                        "new_decision": item["v2_decision"],
+                        "new_score": new_score,
+                        "new_reasons": item["v2_reasons"],
+                        "legacy_score": legacy_score,
+                        "ppg_requested": item["v2_ppg_requested"],
+                        "ppg_available": item["v2_ppg_available"],
+                        "ppg_influenced": item["v2_ppg_influenced"],
                         "v2_decision": item["v2_decision"],
-                        "v2_score": (
-                            round(item["v2_score"], 4)
-                            if item["v2_score"] is not None
-                            else None
-                        ),
+                        "v2_score": new_score,
                         "v2_reasons": item["v2_reasons"],
-                        "v2_legacy_score": (
-                            round(item["v2_legacy_score"], 4)
-                            if item["v2_legacy_score"] is not None
-                            else None
-                        ),
+                        "v2_legacy_score": legacy_score,
                         "v2_ppg_available": item["v2_ppg_available"],
                         "v2_accepted": result["v2_accepted"],
                         "v2_review": result["v2_review"],
                         "v2_rejected": result["v2_rejected"],
+                        "reason": (
+                            f"{item['label']}; причины v2_ecg: "
+                            f"{item['v2_reasons'] or 'accept'}"
+                        ),
                         "notes": (
                             f"{case['notes']}; {item['label']}; "
                             f"legacy {result['accepted']}/{result['total']}; "
-                            f"v2 accept {result['v2_accepted']}, "
+                            f"v2_ecg accept {result['v2_accepted']}, "
                             f"review {result['v2_review']}, "
                             f"reject {result['v2_rejected']}"
                         ),
@@ -742,6 +1109,18 @@ def main() -> None:
         "saved_score",
         "saved_decision",
         "redetect_matches_saved",
+        "old_decision",
+        "old_score",
+        "old_v2_decision",
+        "old_v2_score",
+        "old_v2_reasons",
+        "new_decision",
+        "new_score",
+        "new_reasons",
+        "legacy_score",
+        "ppg_requested",
+        "ppg_available",
+        "ppg_influenced",
         "v2_decision",
         "v2_score",
         "v2_reasons",
@@ -750,6 +1129,7 @@ def main() -> None:
         "v2_accepted",
         "v2_review",
         "v2_rejected",
+        "reason",
         "notes",
     ]
     with (OUT / "summary.csv").open("w", newline="") as stream:
@@ -760,6 +1140,59 @@ def main() -> None:
         json.dumps(rows, ensure_ascii=False, indent=2) + "\n"
     )
     print(f"Сохранено строк: {len(rows)}; каталог: {OUT}")
+    if args.print_table:
+        print_control_table(rows)
+
+
+CONTROL_CASES = (
+    "artificial_100_three_pulses_extreme_peaks",
+    "artificial_125_three_pulses_extreme_peaks",
+    "artificial_100_short_segment",
+    "artificial_125_short_segment",
+    "artificial_100_long_rr_with_normal_neighbors",
+    "artificial_125_long_rr_with_normal_neighbors",
+    "artificial_100_block_edge",
+    "artificial_125_block_edge",
+    "artificial_100_flat_line",
+    "artificial_125_flat_line",
+    "artificial_125_artificial_125_deleted_peak_10",
+    "3346682_0003",
+    "3034224_0060",
+    "x30",
+)
+
+
+def _fmt_decision(decision: str, score: object) -> str:
+    if score in (None, "", "None"):
+        return f"{decision} (нет оценки)"
+    return f"{decision} ({float(score):.4f})"
+
+
+def print_control_table(rows: list[dict]) -> None:
+    """Напечатать таблицу «вход → раньше → теперь → причина» для отчёта."""
+    print()
+    print(
+        "| Вход | Раньше: legacy | Раньше: v2 до исправления | Теперь: v2_ecg | Причина |"
+    )
+    print("|---|---|---|---|---|")
+    for row in rows:
+        if row["case"] not in CONTROL_CASES:
+            continue
+        if row["kind"] == "long_record":
+            label = f"{row['case']} (RR {float(row['duration_s']):.3f} с)"
+        else:
+            label = (
+                f"{row['case']}, пара {row['start']}–{row['end']} "
+                f"(RR {float(row['duration_s']):.3f} с)"
+            )
+        legacy = _fmt_decision(str(row["old_decision"]), row["old_score"])
+        old_v2 = _fmt_decision(str(row["old_v2_decision"]), row["old_v2_score"])
+        new = _fmt_decision(str(row["new_decision"]), row["new_score"])
+        if row["new_reasons"]:
+            escaped_reasons = str(row["new_reasons"]).replace("|", "\\|")
+            new = f"{new}; {escaped_reasons}"
+        reason = str(row.get("reason", "")).replace("|", "\\|")
+        print(f"| {label} | {legacy} | {old_v2} | {new} | {reason} |")
 
 
 if __name__ == "__main__":

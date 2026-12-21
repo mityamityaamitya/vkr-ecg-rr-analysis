@@ -39,7 +39,9 @@ class IntervalFeatures:
     detector_disagreement: bool = False
     internal_candidates: int = 0
     extra_peak_score: float | None = None
+    ppg_requested: bool = False
     ppg_available: bool = False
+    ppg_influenced: bool = False
     ppg_consistent: bool | None = None
     extra: dict[str, float | int | bool | str | None] = field(default_factory=dict)
 
@@ -52,6 +54,9 @@ class Decision:
     reasons: tuple[str, ...] = ()
     score: float | None = None
     version: str = "v2"
+    ppg_requested: bool = False
+    ppg_available: bool = False
+    ppg_influenced: bool = False
 
 
 @dataclass(frozen=True)
@@ -65,7 +70,9 @@ class IntervalResult:
     features: IntervalFeatures
     legacy_score: float | None = None
     version: str = "v2"
+    ppg_requested: bool = False
     ppg_available: bool = False
+    ppg_influenced: bool = False
 
 
 @dataclass(frozen=True)

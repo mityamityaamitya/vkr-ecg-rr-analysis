@@ -18,7 +18,17 @@ from vkr.evaluation_v2 import (
     metrics_from_counts,
 )
 from vkr.interval_rejection import assess_intervals, rejection_params
-from vkr.ppg import analyze_ppg, ppg_interval
+from vkr.ppg import (
+    analyze_ppg,
+    ppg_interval,
+    ppg_quality_ok,
+    pulse_assignment_unique,
+)
+from vkr.rejection import (
+    assess_intervals_for_mode,
+    assess_mode,
+    resolve_rejection_mode,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 C2 = json.loads((ROOT / "configs/v2.json").read_text())
@@ -335,3 +345,181 @@ def test_metrics_no_estimate():
     assert flat["coverage"] == "нет оценки"
     assert flat["coverage_num"] == 0
     assert flat["coverage_den"] == 0
+
+
+def test_resolve_rejection_mode_and_aliases():
+    assert resolve_rejection_mode("v2") == "v2_auto"
+    assert resolve_rejection_mode("v2_auto") == "v2_auto"
+    assert resolve_rejection_mode("v2_ecg") == "v2_ecg"
+    assert resolve_rejection_mode("v2_ppg") == "v2_ppg"
+    assert resolve_rejection_mode("legacy") == "legacy"
+    assert resolve_rejection_mode("no_rejection") == "no_rejection"
+    with pytest.raises(ValueError):
+        resolve_rejection_mode("unknown")
+
+
+def test_ppg_quality_ok_and_requested():
+    fs = 100
+    x, truth = artificial(fs, 30)
+    ppg = _make_ppg(fs, len(x), truth, 0.25)
+    x2 = np.column_stack([x[:, 0], ppg])
+    assert ppg_quality_ok(x2, fs, C2) is True
+    assert ppg_quality_ok(x, fs, C2) is False
+    assert ppg_quality_ok(np.column_stack([x[:, 0], np.ones(len(x))]), fs, C2) is False
+    assert (
+        ppg_quality_ok(np.column_stack([x[:, 0], np.full(len(x), np.nan)]), fs, C2)
+        is False
+    )
+    p = rejection_params(C2)
+    not_requested = analyze_ppg(x2, truth, fs, p, True, requested=False)
+    assert not_requested["requested"] is False
+    assert not_requested["available"] is False
+    assert not_requested["reason"] == "not_requested"
+    bad_quality = analyze_ppg(x2, truth, fs, p, False, requested=True)
+    assert bad_quality["requested"] is True
+    assert bad_quality["available"] is False
+    assert bad_quality["reason"] == "ppg_ok_false"
+    good = analyze_ppg(x2, truth, fs, p, True, requested=True)
+    assert good["requested"] is True
+    assert good["available"] is True
+    assert pulse_assignment_unique(good)
+    assigned = good["assigned"]
+    used = assigned[assigned >= 0]
+    assert len(used) == len(set(used.tolist()))
+
+
+def test_v2_ecg_independent_of_ppg():
+    fs = 100
+    x, truth = artificial(fs, 30)
+    ppg = _make_ppg(fs, len(x), truth, 0.25)
+    good = np.column_stack([x[:, 0], ppg])
+    bad = np.column_stack([x[:, 0], np.ones(len(x))])
+    shifted = np.zeros(len(x))
+    for k, peak in enumerate(truth):
+        delay = 0.45 if 5 <= k < 10 else 0.25
+        shifted += np.exp(
+            -0.5 * ((np.arange(len(x)) - (peak + delay * fs)) / (0.05 * fs)) ** 2
+        )
+    inconsistent = np.column_stack([x[:, 0], shifted])
+    base = assess_intervals_for_mode(x, truth, fs, "v2_ecg", C2)
+    for data in (good, bad, inconsistent):
+        res = assess_intervals_for_mode(data, truth, fs, "v2_ecg", C2)
+        assert [r.decision for r in res] == [r.decision for r in base]
+        assert [r.features for r in res] == [r.features for r in base]
+        assert all(not r.ppg_requested for r in res)
+        assert all(not r.ppg_available for r in res)
+        assert all(not r.ppg_influenced for r in res)
+        assert all(not r.decision.ppg_requested for r in res)
+        assert all(not r.features.ppg_requested for r in res)
+
+
+def test_v2_ppg_uses_ppg_and_falls_back_to_ecg():
+    fs = 100
+    x, truth = artificial(fs, 30)
+    ppg = _make_ppg(fs, len(x), truth, 0.25)
+    good = np.column_stack([x[:, 0], ppg])
+    shifted = np.zeros(len(x))
+    for k, peak in enumerate(truth):
+        delay = 0.45 if 5 <= k < 10 else 0.25
+        shifted += np.exp(
+            -0.5 * ((np.arange(len(x)) - (peak + delay * fs)) / (0.05 * fs)) ** 2
+        )
+    inconsistent = np.column_stack([x[:, 0], shifted])
+    ecg = assess_intervals_for_mode(inconsistent, truth, fs, "v2_ecg", C2)
+    ppg_res = assess_intervals_for_mode(inconsistent, truth, fs, "v2_ppg", C2)
+    changed = [
+        (a, b) for a, b in zip(ecg, ppg_res) if a.decision.label != b.decision.label
+    ]
+    assert changed
+    for a, b in changed:
+        assert a.decision.label == "accept"
+        assert b.decision.label == "review"
+        assert "ppg_inconsistent" in b.decision.reasons
+        assert b.ppg_requested is True
+        assert b.ppg_available is True
+        assert b.ppg_influenced is True
+        assert b.decision.ppg_influenced is True
+        assert b.features.ppg_influenced is True
+
+    # Хорошая PPG: запрошена и доступна, но решения совпадают с ЭКГ.
+    good_ppg = assess_intervals_for_mode(good, truth, fs, "v2_ppg", C2)
+    good_ecg = assess_intervals_for_mode(good, truth, fs, "v2_ecg", C2)
+    assert all(r.ppg_requested for r in good_ppg)
+    assert all(r.ppg_available for r in good_ppg)
+    assert all(not r.ppg_influenced for r in good_ppg)
+    assert [r.decision.label for r in good_ppg] == [r.decision.label for r in good_ecg]
+
+    # Плохая/отсутствующая PPG: запрошена, но решение возвращается к ЭКГ.
+    for data in (
+        np.column_stack([x[:, 0], np.ones(len(x))]),
+        np.column_stack([x[:, 0], np.full(len(x), np.nan)]),
+        x,
+    ):
+        fallback = assess_intervals_for_mode(data, truth, fs, "v2_ppg", C2)
+        ecg_only = assess_intervals_for_mode(data, truth, fs, "v2_ecg", C2)
+        assert all(r.ppg_requested for r in fallback)
+        assert all(not r.ppg_available for r in fallback)
+        assert all(not r.ppg_influenced for r in fallback)
+        assert [
+            (r.decision.label, r.decision.reasons, r.decision.score) for r in fallback
+        ] == [
+            (r.decision.label, r.decision.reasons, r.decision.score) for r in ecg_only
+        ]
+        assert all("ppg_inconsistent" not in r.decision.reasons for r in fallback)
+
+
+def test_v2_auto_alias_and_no_rejection_mode():
+    fs = 100
+    x, truth = artificial(fs, 30)
+    ppg = _make_ppg(fs, len(x), truth, 0.25)
+    x2 = np.column_stack([x[:, 0], ppg])
+    auto_on = assess_intervals_for_mode(x2, truth, fs, "v2", C2, ppg_ok=True)
+    ppg_on = assess_intervals_for_mode(x2, truth, fs, "v2_ppg", C2, ppg_ok=True)
+    assert [r.decision for r in auto_on] == [r.decision for r in ppg_on]
+    assert all(r.ppg_requested for r in auto_on)
+    auto_off = assess_intervals_for_mode(x2, truth, fs, "v2_auto", C2, ppg_ok=False)
+    ecg = assess_intervals_for_mode(x2, truth, fs, "v2_ecg", C2)
+    assert [r.decision for r in auto_off] == [r.decision for r in ecg]
+    assert all(not r.ppg_requested for r in auto_off)
+
+    no_rej = assess_intervals_for_mode(x, truth, fs, "no_rejection", C2)
+    assert len(no_rej) == len(truth) - 1
+    assert all(r.decision.label == "accept" for r in no_rej)
+    assert all(r.decision.score is None for r in no_rej)
+    assert all(r.version == "no_rejection" for r in no_rej)
+    assert all(r.decision.reasons == ("no_rejection",) for r in no_rej)
+
+    sc, reasons = assess_mode(x, truth, fs, False, "legacy")
+    assert len(sc) == len(truth) and len(reasons) == len(truth)
+    via_mode = assess_mode(x, truth, fs, False, "v2_ecg", C2)
+    assert [r.decision for r in via_mode] == [r.decision for r in ecg]
+
+
+def test_internal_candidate_cannot_reuse_assigned_or_unavailable_pulse():
+    from vkr.interval_rejection import _internal_candidates
+
+    fs = 100
+    z = np.zeros(200)
+    z[80] = 8.0
+    info = {"available": True, "used": set(), "pulses": np.array([105])}
+
+    def supported(delay):
+        candidates = _internal_candidates(
+            z[:, None],
+            0,
+            170,
+            fs,
+            rejection_params(C2),
+            z,
+            None,
+            None,
+            info,
+            delay,
+            1.0,
+        )
+        return any(item["ppg"] for item in candidates)
+
+    assert supported(0.25)
+    assert not supported(None)
+    info["used"].add(105)
+    assert not supported(0.25)

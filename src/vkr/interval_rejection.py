@@ -8,16 +8,27 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 from scipy import signal
 
+from .decision import (
+    HARD_REASONS as HARD_REASONS,
+)
+from .decision import (
+    REVIEW_REASONS as REVIEW_REASONS,
+)
+from .decision import (
+    decide_from_features,
+)
 from .ppg import analyze_ppg, ppg_interval
 from .rejection import assess as legacy_assess
 from .signal_processing import filtered
-from .structures import Decision, DecisionLabel, IntervalFeatures, IntervalResult
+from .structures import IntervalFeatures, IntervalResult
 
 DEFAULTS: dict[str, Any] = {
     "accept_threshold": 0.65,
@@ -61,37 +72,14 @@ DEFAULTS: dict[str, Any] = {
     "edge_margin_s": 0.12,
 }
 
-HARD_REASONS = frozenset(
-    {
-        "flat",
-        "near_constant",
-        "low_variability",
-        "saturation",
-        "internal_candidate",
-        "extra_peak",
-    }
-)
-REVIEW_REASONS = frozenset(
-    {
-        "near_double_rr",
-        "detector_disagreement",
-        "neighbor_deficit",
-        "short_pair_sum",
-        "ppg_inconsistent",
-        "ppg_missed_pulse",
-        "edge_peak",
-        "weak_internal_candidate",
-        "low_shape_score",
-        "borderline_score",
-    }
-)
-
 
 def rejection_params(config: dict[str, Any] | None) -> dict[str, Any]:
     """Параметры rejection_v2 из конфигурации с разумными значениями по умолчанию."""
     params = dict(DEFAULTS)
     if not config:
         return params
+    if "threshold" in config:
+        params["accept_threshold"] = float(config["threshold"])
     section = config.get("rejection_v2")
     if isinstance(section, dict):
         params.update(section)
@@ -337,7 +325,16 @@ def _internal_candidates(
         if other_peaks is not None and len(other_peaks)
         else None
     )
-    pulses = ppg_info["pulses"] if ppg_info["available"] else None
+    free_pulses: set[int] = set()
+    if ppg_info["available"] and expected_delay is not None:
+        # Один импульс может поддерживать только один комплекс, в том числе
+        # среди внутренних кандидатов. Учитываем задержку относительно ЭКГ.
+        delay = round(expected_delay * fs)
+        free_pulses = {
+            int(pulse)
+            for pulse in ppg_info["pulses"]
+            if start < pulse - delay < end and pulse not in ppg_info["used"]
+        }
     out: list[dict[str, Any]] = []
     for n, pos in enumerate(idx):
         c = start + int(pos)
@@ -357,13 +354,12 @@ def _internal_candidates(
             pos = int(np.searchsorted(op, c - tol, side="left"))
             second_support = bool(pos < len(op) and op[pos] <= c + tol)
         ppg_support = False
-        if pulses is not None and expected_delay is not None and len(pulses):
-            delays = (pulses - c) / fs
-            ppg_support = bool(
-                np.any(
-                    np.abs(delays - expected_delay) <= float(p["ppg_delay_tolerance_s"])
-                )
-            )
+        if free_pulses and expected_delay is not None:
+            target = c + expected_delay * fs
+            pulse = min(free_pulses, key=lambda v: (abs(v - target), v))
+            if abs(pulse - target) <= float(p["ppg_delay_tolerance_s"]) * fs:
+                free_pulses.remove(pulse)
+                ppg_support = True
         base = min(shape_score, energy_score)
         if second_support and energy_score >= 0.5:
             base = max(base, 0.75)
@@ -428,7 +424,23 @@ def _dedupe(items: list[str]) -> tuple[str, ...]:
     return tuple(out)
 
 
-def assess_intervals(
+@dataclass(frozen=True)
+class _CoreInterval:
+    """Признаки и балл интервала до применения порога accept."""
+
+    start: int
+    end: int
+    duration_s: float
+    features: IntervalFeatures
+    legacy_score: float | None
+    reasons: tuple[str, ...]
+    score: float | None
+    ppg_requested: bool
+    ppg_available: bool
+    version: str = "v2"
+
+
+def _assess_core(
     x: np.ndarray,
     peaks: np.ndarray,
     fs: int,
@@ -437,18 +449,15 @@ def assess_intervals(
     other_peaks: np.ndarray | None = None,
     breaks: np.ndarray | list[int] | None = None,
     ppg_ok: bool = False,
-) -> list[IntervalResult]:
-    """Проверить все RR-интервалы между соседними пиками.
-
-    Возвращает результаты только для интервалов, не пересекающих разрыв,
-    NaN или смену отведения. Исходные пики не изменяются.
-    """
+    ppg_requested: bool | None = None,
+) -> tuple[list[_CoreInterval], dict[str, Any]]:
+    """Посчитать признаки и баллы один раз, без выбора порога accept."""
     p = rejection_params(config)
     x2 = _as_2d(x)
     n = len(x2)
     peaks = np.asarray(peaks, dtype=int)
     if len(peaks) < 2 or n == 0:
-        return []
+        return [], p
     break_positions = _break_positions(breaks, n)
     legacy_sc, legacy_reasons = legacy_assess(x2, peaks, fs, False)
     band = [
@@ -457,7 +466,8 @@ def assess_intervals(
     ]
     ecg_f = filtered(x2[:, 0], fs, band) if band[1] > band[0] else np.full(n, np.nan)
     template = _beat_template(x2[:, 0], peaks, fs, p, legacy_sc, legacy_reasons)
-    ppg_info = analyze_ppg(x2, peaks, fs, p, ppg_ok)
+    requested = bool(ppg_ok) if ppg_requested is None else bool(ppg_requested)
+    ppg_info = analyze_ppg(x2, peaks, fs, p, ppg_ok, requested=requested)
 
     finite_z = x2[:, 0][np.isfinite(x2[:, 0])]
     rails = (
@@ -475,7 +485,7 @@ def assess_intervals(
             continue
         valid.append(i)
     if not valid:
-        return []
+        return [], p
     valid_set = set(valid)
     op_sorted = (
         np.sort(np.asarray(other_peaks, dtype=int))
@@ -516,7 +526,7 @@ def assess_intervals(
     global_median = float(np.median([durations[i] for i in valid])) if valid else None
     k_neighbors = int(p["neighbor_k"])
     min_neighbors = int(p["min_neighbors"])
-    results: list[IntervalResult] = []
+    core: list[_CoreInterval] = []
 
     for i in valid:
         s, e = int(peaks[i]), int(peaks[i + 1])
@@ -605,7 +615,7 @@ def assess_intervals(
                 template,
                 other_peaks,
                 ppg_info,
-                expected_delay,
+                expected_delay if ppg_available else None,
                 scales[i],
             )
         strong_candidates = [c for c in candidates if c["strong"]]
@@ -687,33 +697,30 @@ def assess_intervals(
             ppg_score = 0.5
         if ppg_available and ppg_missed and not strong_candidates:
             ppg_score = min(ppg_score, 0.5)
-        shape_score = legacy_score if legacy_score is not None else 1.0
         edge_score = 0.5 if edge_peak else 1.0
-        score = float(
-            min(
-                signal_score,
-                rhythm_score,
-                candidate_score,
-                extra_component,
-                ppg_score,
-                shape_score,
-                edge_score,
-            )
-        )
-        score = float(np.clip(score, 0.0, 1.0))
-
-        label: DecisionLabel
-        if any(r in HARD_REASONS for r in reasons):
-            label = "reject"
-        elif any(r in REVIEW_REASONS for r in reasons):
-            label = "review"
-        elif score < float(p["reject_threshold"]):
-            label = "reject"
-        elif score < float(p["accept_threshold"]):
-            label = "review"
-            reasons.append("borderline_score")
+        if legacy_score is None:
+            # Нет оценки формы: не подменяем её максимальной уверенностью.
+            score: float | None = None
         else:
-            label = "accept"
+            score = float(
+                np.clip(
+                    min(
+                        signal_score,
+                        rhythm_score,
+                        candidate_score,
+                        extra_component,
+                        ppg_score,
+                        legacy_score,
+                        edge_score,
+                    ),
+                    0.0,
+                    1.0,
+                )
+            )
+        ppg_alert = bool(
+            ppg_available
+            and (ppg_consistent is False or (ppg_missed and not strong_candidates))
+        )
 
         features = IntervalFeatures(
             start=s,
@@ -733,6 +740,7 @@ def assess_intervals(
             detector_disagreement=detector_disagreement,
             internal_candidates=len(strong_candidates),
             extra_peak_score=extra_score,
+            ppg_requested=requested,
             ppg_available=ppg_available,
             ppg_consistent=ppg_consistent,
             extra={
@@ -789,6 +797,8 @@ def assess_intervals(
                 "extra_peak": extra_flag,
                 "extra_peak_sample": extra_sample,
                 "edge_peak": edge_peak,
+                "ppg_requested": requested,
+                "ppg_alert": ppg_alert,
                 "ppg_delay_s": expected_delay,
                 "ppg_missed_pulse": ppg_missed,
                 "ppg_assigned_fraction": float(ppg_info["assigned_fraction"]),
@@ -802,22 +812,180 @@ def assess_intervals(
                 "scale": float(scales[i]),
             },
         )
-        decision = Decision(
-            label=label,
-            reasons=_dedupe(reasons),
-            score=score,
-            version="v2",
-        )
-        results.append(
-            IntervalResult(
+        core.append(
+            _CoreInterval(
                 start=s,
                 end=e,
                 duration_s=float(dur),
-                decision=decision,
                 features=features,
                 legacy_score=legacy_score,
-                version="v2",
+                reasons=_dedupe(reasons),
+                score=score,
+                ppg_requested=requested,
                 ppg_available=ppg_available,
+                version="v2",
+            )
+        )
+    return core, p
+
+
+def _build_results(
+    core: list[_CoreInterval],
+    params: dict[str, Any],
+    version: str = "v2",
+    *,
+    ecg_core: list[_CoreInterval] | None = None,
+) -> list[IntervalResult]:
+    """Применить единую функцию решения к уже посчитанным признакам."""
+    results: list[IntervalResult] = []
+    for index, item in enumerate(core):
+        decision = decide_from_features(
+            item.reasons,
+            item.score,
+            params,
+            ppg_requested=item.ppg_requested,
+            ppg_available=item.ppg_available,
+            version=version,
+        )
+        influenced = False
+        features = item.features
+        if ecg_core is not None:
+            ecg = ecg_core[index]
+            if (item.start, item.end) != (ecg.start, ecg.end):
+                raise ValueError("Разные RR при сравнении с PPG и без неё")
+            baseline = decide_from_features(ecg.reasons, ecg.score, params)
+            influenced = baseline.label != decision.label
+            if influenced and not item.ppg_available:
+                raise ValueError("Без локальной PPG решение должно совпадать с ЭКГ")
+            if influenced:
+                decision = replace(decision, ppg_influenced=True)
+                features = replace(features, ppg_influenced=True)
+        results.append(
+            IntervalResult(
+                start=item.start,
+                end=item.end,
+                duration_s=item.duration_s,
+                decision=decision,
+                features=features,
+                legacy_score=item.legacy_score,
+                version=version,
+                ppg_requested=item.ppg_requested,
+                ppg_available=item.ppg_available,
+                ppg_influenced=influenced,
             )
         )
     return results
+
+
+def assess_intervals_with_flags(
+    x: np.ndarray,
+    peaks: np.ndarray,
+    fs: int,
+    config: dict[str, Any] | None = None,
+    *,
+    other_peaks: np.ndarray | None = None,
+    breaks: np.ndarray | list[int] | None = None,
+    ppg_ok: bool = False,
+    ppg_requested: bool | None = None,
+) -> list[IntervalResult]:
+    """Проверить RR с явными флагами запроса и доступности PPG."""
+    core, p = _assess_core(
+        x,
+        peaks,
+        fs,
+        config,
+        other_peaks=other_peaks,
+        breaks=breaks,
+        ppg_ok=ppg_ok,
+        ppg_requested=ppg_requested,
+    )
+    # Флаг относится к конкретному порогу. Для сравнения пики не ищем заново.
+    ecg_core = None
+    if any(item.ppg_available for item in core):
+        ecg_core, _ = _assess_core(
+            x,
+            peaks,
+            fs,
+            config,
+            other_peaks=other_peaks,
+            breaks=breaks,
+            ppg_ok=False,
+            ppg_requested=False,
+        )
+    return _build_results(core, p, ecg_core=ecg_core)
+
+
+def assess_intervals(
+    x: np.ndarray,
+    peaks: np.ndarray,
+    fs: int,
+    config: dict[str, Any] | None = None,
+    *,
+    other_peaks: np.ndarray | None = None,
+    breaks: np.ndarray | list[int] | None = None,
+    ppg_ok: bool = False,
+) -> list[IntervalResult]:
+    """Проверить все RR-интервалы между соседними пиками.
+
+    Возвращает результаты только для интервалов, не пересекающих разрыв,
+    NaN или смену отведения. Исходные пики не изменяются.
+    """
+    return assess_intervals_with_flags(
+        x,
+        peaks,
+        fs,
+        config,
+        other_peaks=other_peaks,
+        breaks=breaks,
+        ppg_ok=ppg_ok,
+        ppg_requested=ppg_ok,
+    )
+
+
+def assess_intervals_multi(
+    x: np.ndarray,
+    peaks: np.ndarray,
+    fs: int,
+    config: dict[str, Any] | None = None,
+    thresholds: Iterable[float] | None = None,
+    *,
+    other_peaks: np.ndarray | None = None,
+    breaks: np.ndarray | list[int] | None = None,
+    ppg_ok: bool = False,
+) -> dict[float, list[IntervalResult]]:
+    """Пересчитать решения на нескольких порогах accept из одних признаков.
+
+    Пики и признаки считаются один раз; меняется только ``accept_threshold``.
+    """
+    core, p = _assess_core(
+        x,
+        peaks,
+        fs,
+        config,
+        other_peaks=other_peaks,
+        breaks=breaks,
+        ppg_ok=ppg_ok,
+        ppg_requested=ppg_ok,
+    )
+    # Флаг относится к конкретному порогу. Для сравнения пики не ищем заново.
+    ecg_core = None
+    if any(item.ppg_available for item in core):
+        ecg_core, _ = _assess_core(
+            x,
+            peaks,
+            fs,
+            config,
+            other_peaks=other_peaks,
+            breaks=breaks,
+            ppg_ok=False,
+            ppg_requested=False,
+        )
+    if thresholds is None:
+        thresholds = [float(p["accept_threshold"])]
+    out: dict[float, list[IntervalResult]] = {}
+    for threshold in thresholds:
+        t = float(threshold)
+        params_t = dict(p)
+        params_t["accept_threshold"] = t
+        out[t] = _build_results(core, params_t, ecg_core=ecg_core)
+    return out

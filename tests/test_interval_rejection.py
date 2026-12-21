@@ -44,6 +44,30 @@ def by_interval(results: list[IntervalResult]) -> dict[tuple[int, int], Interval
     return {(r.start, r.end): r for r in results}
 
 
+def make_three_pulse_ecg(fs: int) -> np.ndarray:
+    """Две секунды ЭКГ из трёх гауссовых импульсов 0.4, 1.0 и 1.6 с."""
+    t = np.arange(2 * fs)
+    y = np.zeros(len(t))
+    for center in (0.4, 1.0, 1.6):
+        y += np.exp(-0.5 * ((t - center * fs) / (0.022 * fs)) ** 2)
+    return y[:, None]
+
+
+@pytest.mark.parametrize("fs", [100, 125])
+def test_missing_legacy_score_is_not_accept(fs):
+    """Регрессия: отсутствие legacy_score не должно давать accept с баллом 1.0."""
+    x = make_three_pulse_ecg(fs)
+    peaks = np.array([int(round(0.4 * fs)), int(round(1.6 * fs))])
+    results = assess_intervals(x, peaks, fs, C2, other_peaks=None, ppg_ok=False)
+    assert len(results) == 1
+    r = results[0]
+    assert r.duration_s == pytest.approx(1.2)
+    assert r.legacy_score is None
+    assert r.decision.label == "review"
+    assert r.decision.score is None
+    assert "insufficient_context" in r.decision.reasons
+
+
 def test_features_flat_near_constant_saturation():
     fs = 100
     peaks = np.array([100, 300, 500, 700, 900])
@@ -115,7 +139,11 @@ def test_neighbors_median_and_deficit():
     assert res[0].features.neighbor_count == 0
     assert res[0].features.extra["neighbor_deficit"] is True
     assert res[0].features.local_median_rr_s is None
-    assert res[0].decision.label == "accept"
+    # Короткий сегмент: legacy_score отсутствует, поэтому не accept, а review.
+    assert res[0].legacy_score is None
+    assert res[0].decision.label == "review"
+    assert res[0].decision.score is None
+    assert "insufficient_context" in res[0].decision.reasons
 
     long_short = make_ecg(fs, 4, np.array([50, 210]))
     res = assess_intervals(long_short, np.array([50, 210]), fs, C2)
@@ -323,17 +351,73 @@ def test_short_blocks():
     res = assess_intervals(x, np.array([50, 130]), fs, C2)
     assert len(res) == 1
     assert res[0].legacy_score is None
-    assert res[0].decision.label == "accept"
+    assert res[0].decision.label == "review"
+    assert res[0].decision.score is None
+    assert "insufficient_context" in res[0].decision.reasons
 
     x_long = make_ecg(fs, 4, np.array([50, 210]))
     res_long = assess_intervals(x_long, np.array([50, 210]), fs, C2)
     assert res_long[0].decision.label == "review"
     assert "neighbor_deficit" in res_long[0].decision.reasons
+    assert res_long[0].decision.score is None
 
     x3 = make_ecg(fs, 4, np.array([50, 130, 210]))
     res3 = assess_intervals(x3, np.array([50, 130, 210]), fs, C2)
     assert all(r.features.neighbor_count == 1 for r in res3)
+    assert all(r.legacy_score is not None for r in res3)
     assert all(r.decision.label == "accept" for r in res3)
+
+
+def test_insufficient_context_keeps_hard_reject_priority():
+    for fs in (100, 125):
+        x = make_three_pulse_ecg(fs)
+        peaks = np.array([int(round(0.4 * fs)), int(round(1.6 * fs))])
+        flat = x.copy()
+        flat[int(0.5 * fs) : int(1.5 * fs), 0] = 0.5
+        results = assess_intervals(flat, peaks, fs, C2, other_peaks=None, ppg_ok=False)
+        assert len(results) == 1
+        r = results[0]
+        assert r.legacy_score is None
+        assert r.decision.score is None
+        assert r.decision.label == "reject"
+        assert "flat" in r.decision.reasons
+        assert "insufficient_context" in r.decision.reasons
+
+
+def test_paired_control_long_rr_with_normal_neighbors():
+    fs = 100
+    peaks = np.array(
+        [100, 180, 260, 340, 420, 500, 580, 660, 740, 900, 980, 1060, 1140, 1220]
+    )
+    x = make_ecg(fs, 15, peaks)
+    results = assess_intervals(x, peaks, fs, C2)
+    long_r = results[8]
+    assert long_r.start == 740 and long_r.end == 900
+    assert long_r.duration_s == pytest.approx(1.6)
+    assert long_r.features.near_double_rr
+    assert long_r.decision.label == "review"
+    assert "near_double_rr" in long_r.decision.reasons
+    assert "internal_candidate" not in long_r.decision.reasons
+    for idx in (7, 9):
+        assert results[idx].duration_s == pytest.approx(0.8)
+        assert results[idx].decision.label == "accept"
+        assert results[idx].decision.reasons == ()
+
+
+def test_block_edge_and_insufficient_context():
+    fs = 100
+    x, truth = artificial(fs, 30)
+    off = int(truth[0] - int(0.05 * fs))
+    end = int(truth[-1] + int(0.05 * fs) + 1)
+    pe = truth - off
+    results = assess_intervals(x[off:end], pe, fs, C2)
+    assert results[0].decision.label == "review"
+    assert "edge_peak" in results[0].decision.reasons
+    assert results[0].decision.score is None
+    assert "insufficient_context" in results[0].decision.reasons
+    assert results[-1].decision.label == "review"
+    assert "edge_peak" in results[-1].decision.reasons
+    assert all(r.decision.label == "accept" for r in results[1:-1])
 
 
 def test_blocks_v2_no_duplicates_and_fields(tmp_path, monkeypatch):

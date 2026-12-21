@@ -1,8 +1,58 @@
+from __future__ import annotations
+
+from typing import Any
+
 import numpy as np
 from scipy import signal
 
+from .ppg import ppg_quality_ok
 from .signal_processing import filtered
-from .structures import Decision
+from .structures import Decision, IntervalResult
+
+REJECTION_MODES = ("no_rejection", "legacy", "v2_ecg", "v2_ppg", "v2_auto")
+MODE_ALIASES = {"v2": "v2_auto"}
+DEFAULT_REJECTION_MODE = "v2_ecg"
+
+
+PPG_MODES = {
+    "no_rejection": "off",
+    "legacy": "off",
+    "v2_ecg": "off",
+    "v2_ppg": "on",
+    "v2_auto": "auto",
+}
+
+
+def mode_ppg_mode(mode: str) -> str:
+    """Режим PPG для канонического режима браковщика."""
+    return PPG_MODES[resolve_rejection_mode(mode)]
+
+
+def mode_version(mode: str) -> str:
+    """Версия алгоритма для таблиц и манифестов."""
+    canonical = resolve_rejection_mode(mode)
+    return "v2" if canonical.startswith("v2") else canonical
+
+
+def mode_threshold(config: dict[str, Any], mode: str) -> float:
+    """Фактический основной порог режима: accept_threshold v2 или threshold legacy."""
+    canonical = resolve_rejection_mode(mode)
+    if canonical == "no_rejection":
+        return 0.0
+    if canonical == "legacy":
+        return float(config.get("threshold", 0.65))
+    section = config.get("rejection_v2", {})
+    if isinstance(section, dict) and "accept_threshold" in section:
+        return float(section["accept_threshold"])
+    return float(config.get("threshold", 0.65))
+
+
+def resolve_rejection_mode(mode: str) -> str:
+    """Каноническое имя режима; исторический ``v2`` — алиас ``v2_auto``."""
+    canonical = MODE_ALIASES.get(mode, mode)
+    if canonical not in REJECTION_MODES:
+        raise ValueError(f"Неизвестный режим браковщика: {mode}")
+    return canonical
 
 
 def assess(x: np.ndarray, peaks: np.ndarray, fs: int, ppg_ok: bool):
@@ -77,29 +127,126 @@ def decision_struct(
     return Decision(label="reject", reasons=(label,), score=score, version="legacy")
 
 
-def assess_mode(
+def assess_intervals_for_mode(
     x: np.ndarray,
     peaks: np.ndarray,
     fs: int,
-    ppg_ok: bool,
-    mode: str = "legacy",
-    config: dict | None = None,
+    mode: str = DEFAULT_REJECTION_MODE,
+    config: dict[str, Any] | None = None,
+    *,
+    ppg_ok: bool | None = None,
     other_peaks: np.ndarray | None = None,
     breaks: np.ndarray | list[int] | None = None,
-):
-    """Диспетчер браковщика: legacy возвращает баллы по пикам, v2 — интервалы."""
-    if mode == "legacy":
-        return assess(x, peaks, fs, ppg_ok)
-    if mode == "v2":
-        from .interval_rejection import assess_intervals
+) -> list[IntervalResult]:
+    """Интервальный браковщик с явным режимом.
 
-        return assess_intervals(
+    - ``v2_ecg`` — только ЭКГ, PPG не запрашивается и не влияет;
+    - ``v2_ppg`` — PPG запрошена; при плохой/отсутствующей PPG решение
+      возвращается к ЭКГ (``ppg_requested=True``, ``ppg_available=False``);
+    - ``v2_auto`` (алиас ``v2``) — исторический v2: PPG подключается
+      автоматически, если ``ppg_ok`` (или качество канала) пригодно;
+    - ``no_rejection`` — все предложенные RR принимаются без браковки;
+    - ``legacy`` — баллы по пикам, см. ``assess_mode``.
+    """
+    canonical = resolve_rejection_mode(mode)
+    if canonical == "legacy":
+        raise ValueError(
+            "legacy возвращает баллы по пикам; используйте assess_mode или assess"
+        )
+    from .interval_rejection import _assess_core, assess_intervals_with_flags
+
+    if canonical == "no_rejection":
+        core, _ = _assess_core(
             x,
             peaks,
             fs,
             config,
             other_peaks=other_peaks,
             breaks=breaks,
-            ppg_ok=ppg_ok,
+            ppg_ok=False,
+            ppg_requested=False,
         )
-    raise ValueError(f"Неизвестный режим браковщика: {mode}")
+        out: list[IntervalResult] = []
+        for item in core:
+            decision = Decision(
+                label="accept",
+                reasons=("no_rejection",),
+                score=None,
+                version="no_rejection",
+            )
+            out.append(
+                IntervalResult(
+                    start=item.start,
+                    end=item.end,
+                    duration_s=item.duration_s,
+                    decision=decision,
+                    features=item.features,
+                    legacy_score=item.legacy_score,
+                    version="no_rejection",
+                    ppg_requested=False,
+                    ppg_available=False,
+                    ppg_influenced=False,
+                )
+            )
+        return out
+    if canonical == "v2_ecg":
+        return assess_intervals_with_flags(
+            x,
+            peaks,
+            fs,
+            config,
+            other_peaks=other_peaks,
+            breaks=breaks,
+            ppg_ok=False,
+            ppg_requested=False,
+        )
+    if ppg_ok is None:
+        ppg_ok = ppg_quality_ok(x, fs, config) if config else False
+    if canonical == "v2_ppg":
+        return assess_intervals_with_flags(
+            x,
+            peaks,
+            fs,
+            config,
+            other_peaks=other_peaks,
+            breaks=breaks,
+            ppg_ok=bool(ppg_ok),
+            ppg_requested=True,
+        )
+    # v2_auto: историческое автоматическое подключение PPG.
+    return assess_intervals_with_flags(
+        x,
+        peaks,
+        fs,
+        config,
+        other_peaks=other_peaks,
+        breaks=breaks,
+        ppg_ok=bool(ppg_ok),
+        ppg_requested=bool(ppg_ok),
+    )
+
+
+def assess_mode(
+    x: np.ndarray,
+    peaks: np.ndarray,
+    fs: int,
+    ppg_ok: bool,
+    mode: str = "legacy",
+    config: dict[str, Any] | None = None,
+    other_peaks: np.ndarray | None = None,
+    breaks: np.ndarray | list[int] | None = None,
+):
+    """Диспетчер браковщика: legacy возвращает баллы по пикам, остальные — интервалы."""
+    canonical = resolve_rejection_mode(mode)
+    if canonical == "legacy":
+        return assess(x, peaks, fs, ppg_ok)
+    return assess_intervals_for_mode(
+        x,
+        peaks,
+        fs,
+        canonical,
+        config,
+        ppg_ok=ppg_ok,
+        other_peaks=other_peaks,
+        breaks=breaks,
+    )

@@ -369,9 +369,73 @@ def test_v2_does_not_accept_long_case(case):
 def test_v2_deleted_peak(fs):
     case = synthetic_cases(fs)["deleted_peak"]
     results = assess_intervals(case["x"], case["proposals"], fs, V2_CONFIG)
-    assert results[9].decision.label != "accept"
+    assert results[9].decision.label == "reject"
+    assert "internal_candidate" in results[9].decision.reasons
+    assert results[9].decision.score == 0.0
     assert results[8].decision.label == "accept"
     assert results[10].decision.label == "accept"
+    assert results[8].decision.reasons == ()
+    assert results[10].decision.reasons == ()
+
+
+LONG_CASE_EXPECTED = {
+    "3346682_0003": {
+        "reasons": {
+            "flat",
+            "near_constant",
+            "low_variability",
+            "saturation",
+            "detector_disagreement",
+            "internal_candidate",
+        },
+        "neighbors": ["accept", "accept"],
+    },
+    "3034224_0060": {
+        "reasons": {"detector_disagreement", "internal_candidate"},
+        "neighbors": ["review"],
+    },
+    "x30": {
+        "reasons": {
+            "flat",
+            "near_constant",
+            "low_variability",
+            "saturation",
+            "detector_disagreement",
+            "neighbor_deficit",
+        },
+        "neighbors": ["reject", "reject"],
+    },
+}
+
+
+@pytest.mark.parametrize("case", LONG_CASES, ids=[c["segment"] for c in LONG_CASES])
+def test_v2_long_case_reasons_and_neighbors(case):
+    data = long_case_inputs(case)
+    other = data["other_peaks"] - data["a"]
+    results = assess_intervals(
+        data["x"],
+        data["peaks"],
+        data["fs"],
+        V2_CONFIG,
+        other_peaks=other,
+        ppg_ok=False,
+    )
+    target = [
+        r
+        for r in results
+        if r.start == data["r0"] - data["a"] and r.end == data["r1"] - data["a"]
+    ]
+    assert len(target) == 1
+    result = target[0]
+    expected = LONG_CASE_EXPECTED[case["segment"]]
+    assert result.decision.label == "reject"
+    assert expected["reasons"] <= set(result.decision.reasons)
+    idx = results.index(result)
+    neighbors = []
+    for k in (idx - 1, idx + 1):
+        if 0 <= k < len(results):
+            neighbors.append(results[k].decision.label)
+    assert neighbors == expected["neighbors"]
 
 
 @pytest.mark.parametrize("fs", [100, 125])
