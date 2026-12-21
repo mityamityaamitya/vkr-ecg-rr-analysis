@@ -462,7 +462,7 @@ def test_evaluate_review_not_issued():
     score = np.array([0.9, 0.5, 0.9])
     labels = np.array(["accept", "review", "accept"], dtype=object)
     rows = evaluate(ref, pred, 100, ix, rr, score, C2, True, labels=labels)
-    main = [r for r in rows if r["cut"] == C2["threshold"]][0]
+    main = [r for r in rows if r["cut"] == C2["rejection_v2"]["accept_threshold"]][0]
     assert main["accepted"] == 2
     assert main["review"] == 1
     assert main["review_share"] == pytest.approx(1 / 3)

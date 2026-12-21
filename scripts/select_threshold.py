@@ -38,7 +38,9 @@ from vkr.evaluation_v2 import (  # noqa: E402
     flatten_metrics,
     metrics_from_counts,
 )
-from vkr.interval_rejection import assess_intervals  # noqa: E402
+from vkr.interval_rejection import (  # noqa: E402
+    assess_intervals_multi,
+)
 from vkr.rejection import assess  # noqa: E402
 
 DEFAULT_CONFIG = ROOT / "configs/v2.json"
@@ -64,18 +66,45 @@ def _v2_labels(
     ix: np.ndarray,
     threshold: float,
 ) -> np.ndarray:
-    cfg = json.loads(json.dumps(config))
-    cfg["rejection_v2"]["accept_threshold"] = threshold
-    results = assess_intervals(
-        x, peaks, fs, cfg, other_peaks=None, breaks=None, ppg_ok=False
-    )
+    results = assess_intervals_multi(
+        x,
+        peaks,
+        fs,
+        config,
+        [float(threshold)],
+        other_peaks=None,
+        breaks=None,
+        ppg_ok=False,
+    )[float(threshold)]
     by_end = {int(r.end): r.decision.label for r in results}
     return np.array(
         [by_end.get(int(peaks[i + 1]), "start_or_gap") for i in ix], dtype=object
     )
 
 
-def _prepare_cases(config: dict[str, Any]) -> tuple[list[dict], list[dict]]:
+def _labels_by_threshold(
+    x: np.ndarray,
+    peaks: np.ndarray,
+    fs: int,
+    config: dict[str, Any],
+    ix: np.ndarray,
+    grid: list[float],
+) -> dict[float, np.ndarray]:
+    multi = assess_intervals_multi(
+        x, peaks, fs, config, grid, other_peaks=None, breaks=None, ppg_ok=False
+    )
+    out: dict[float, np.ndarray] = {}
+    for threshold in grid:
+        by_end = {int(r.end): r.decision.label for r in multi[float(threshold)]}
+        out[float(threshold)] = np.array(
+            [by_end.get(int(peaks[i + 1]), "start_or_gap") for i in ix], dtype=object
+        )
+    return out
+
+
+def _prepare_cases(
+    config: dict[str, Any], grid: list[float]
+) -> tuple[list[dict], list[dict]]:
     synthetic = _load_synthetic_module()
     peak_cases: list[dict[str, Any]] = []
     wave_cases: list[dict[str, Any]] = []
@@ -97,6 +126,9 @@ def _prepare_cases(config: dict[str, Any]) -> tuple[list[dict], list[dict]]:
                     "ix": ix,
                     "rr": rr,
                     "legacy": legacy,
+                    "labels_by_threshold": _labels_by_threshold(
+                        x, proposals, fs, config, ix, grid
+                    ),
                 }
             )
         for case in synthetic.waveform_cases(fs, config):
@@ -120,6 +152,9 @@ def _prepare_cases(config: dict[str, Any]) -> tuple[list[dict], list[dict]]:
                     "rr": rr,
                     "legacy": legacy,
                     "corrupted": corrupted,
+                    "labels_by_threshold": _labels_by_threshold(
+                        x, truth, fs, config, ix, grid
+                    ),
                 }
             )
     return peak_cases, wave_cases
@@ -137,15 +172,15 @@ def _evaluate_threshold(
     accepted_corrupted = 0
     corrupted_total = 0
     for case in peak_cases:
-        labels = _v2_labels(
-            case["x"],
-            case["proposals"],
-            case["fs"],
-            config,
-            case["ix"],
-            threshold,
-        )
-        stages = {"v2": {"keep": labels == "accept", "review": labels == "review"}}
+        labels = case["labels_by_threshold"][float(threshold)]
+        stages = {
+            "v2": {
+                "keep": labels == "accept",
+                "review": labels == "review",
+                "reject": labels == "reject",
+            }
+        }
+        breaks = max(0, len(case["proposals"]) - 1) - len(case["ix"])
         result = evaluate_rr(
             case["truth"],
             case["proposals"],
@@ -155,20 +190,15 @@ def _evaluate_threshold(
             stages,
             complete=True,
             tolerance_ms=tolerance,
+            breaks=breaks,
         )
         peak_counts.append(result["stages"]["v2"]["counts"])
     for case in wave_cases:
-        labels = _v2_labels(
-            case["x"],
-            case["truth"],
-            case["fs"],
-            config,
-            case["ix"],
-            threshold,
-        )
+        labels = case["labels_by_threshold"][float(threshold)]
         keep = labels == "accept"
         review = labels == "review"
-        stages = {"v2": {"keep": keep, "review": review}}
+        stages = {"v2": {"keep": keep, "review": review, "reject": labels == "reject"}}
+        breaks = max(0, len(case["truth"]) - 1) - len(case["ix"])
         result = evaluate_rr(
             case["truth"],
             case["truth"],
@@ -178,6 +208,7 @@ def _evaluate_threshold(
             stages,
             complete=True,
             tolerance_ms=tolerance,
+            breaks=breaks,
         )
         wave_counts.append(result["stages"]["v2"]["counts"])
         accepted_corrupted += int((keep & case["corrupted"]).sum())
@@ -218,6 +249,7 @@ def _evaluate_no_rejection(
             "before": {
                 "keep": np.ones(len(case["ix"]), dtype=bool),
                 "review": np.zeros(len(case["ix"]), dtype=bool),
+                "reject": np.zeros(len(case["ix"]), dtype=bool),
             }
         }
         result = evaluate_rr(
@@ -236,6 +268,7 @@ def _evaluate_no_rejection(
             "before": {
                 "keep": np.ones(len(case["ix"]), dtype=bool),
                 "review": np.zeros(len(case["ix"]), dtype=bool),
+                "reject": np.zeros(len(case["ix"]), dtype=bool),
             }
         }
         result = evaluate_rr(
@@ -278,7 +311,13 @@ def _row(item: dict[str, Any]) -> dict[str, Any]:
     wave = item["wave"]
     row: dict[str, Any] = {
         "mode": item["mode"],
+        "version": "no_rejection" if item["mode"] == "no_rejection" else "v2",
         "threshold": "" if item["threshold"] is None else item["threshold"],
+        "rejection_mode": (
+            "no_rejection" if item["mode"] == "no_rejection" else "v2_ecg"
+        ),
+        "ppg_mode": "off",
+        "detector": "known_peaks",
         "errors": item["errors"],
         "wrong_num_peak": item["wrong_num_peak"],
         "accepted_corrupted_wave": item["accepted_corrupted_wave"],
@@ -360,7 +399,7 @@ def run(
     grid = [float(v) for v in criterion["grid"]]
     out_dir.mkdir(parents=True, exist_ok=True)
     docs_dir.mkdir(parents=True, exist_ok=True)
-    peak_cases, wave_cases = _prepare_cases(config)
+    peak_cases, wave_cases = _prepare_cases(config, grid)
     items: list[dict[str, Any]] = []
     for threshold in grid:
         items.append(_evaluate_threshold(threshold, config, peak_cases, wave_cases))

@@ -44,10 +44,10 @@ from vkr.evaluation_v2 import (  # noqa: E402
     flatten_metrics,
     metrics_from_counts,
 )
-from vkr.interval_rejection import assess_intervals  # noqa: E402
+from vkr.interval_rejection import rejection_params  # noqa: E402
 from vkr.noise import variants_v2  # noqa: E402
 from vkr.quality import quality  # noqa: E402
-from vkr.rejection import assess  # noqa: E402
+from vkr.rejection import assess, assess_intervals_for_mode  # noqa: E402
 
 DEFAULT_CONFIG = ROOT / "configs/v2.json"
 DEFAULT_WINDOWS = ROOT / "results/v2/20261219-v2/noise/windows.csv"
@@ -69,6 +69,8 @@ COUNT_KEYS = (
     "bad",
     "unmatched_accepted",
     "review",
+    "reject",
+    "breaks",
 )
 METRIC_KEYS = (
     "se",
@@ -82,6 +84,8 @@ METRIC_KEYS = (
     "unmatched_accepted_share",
     "wrong",
     "review_share",
+    "reject_share",
+    "breaks_share",
 )
 FIELDS = [
     "window_id",
@@ -99,6 +103,11 @@ FIELDS = [
     "level",
     "method",
     "stage",
+    "version",
+    "threshold",
+    "rejection_mode",
+    "ppg_mode",
+    "detector",
     "in_overall_ecg",
     "ppg_ok",
     "n_peaks",
@@ -120,6 +129,40 @@ for _metric in METRIC_KEYS:
 
 def _window_id(row: dict[str, str]) -> str:
     return f"{row['record']}_{row['segment']}_{row['start']}"
+
+
+def _stage_meta(stage: str, config: dict[str, Any], method: str) -> dict[str, Any]:
+    if stage == "before":
+        return {
+            "version": "no_rejection",
+            "threshold": 0.0,
+            "rejection_mode": "no_rejection",
+            "ppg_mode": "off",
+            "detector": method,
+        }
+    if stage == "legacy":
+        return {
+            "version": "legacy",
+            "threshold": float(config["threshold"]),
+            "rejection_mode": "legacy",
+            "ppg_mode": "off",
+            "detector": method,
+        }
+    if stage == "v2_ecg":
+        return {
+            "version": "v2",
+            "threshold": float(rejection_params(config)["accept_threshold"]),
+            "rejection_mode": "v2_ecg",
+            "ppg_mode": "off",
+            "detector": method,
+        }
+    return {
+        "version": "v2",
+        "threshold": float(rejection_params(config)["accept_threshold"]),
+        "rejection_mode": "v2_auto",
+        "ppg_mode": "auto",
+        "detector": method,
+    }
 
 
 def process_window(
@@ -216,10 +259,11 @@ def process_window(
                     np.minimum(sc[ix], sc[ix + 1]) if len(ix) else np.array([])
                 )
                 legacy_keep = legacy_score >= threshold
-                results = assess_intervals(
+                results = assess_intervals_for_mode(
                     y,
                     pred,
                     fs,
+                    "v2_auto",
                     config,
                     other_peaks=other,
                     breaks=None,
@@ -232,11 +276,13 @@ def process_window(
                 )
                 v2_keep = v2_labels == "accept"
                 v2_review = v2_labels == "review"
+                v2_reject = v2_labels == "reject"
                 if ppg_ok:
-                    results_ecg = assess_intervals(
+                    results_ecg = assess_intervals_for_mode(
                         y,
                         pred,
                         fs,
+                        "v2_ecg",
                         config,
                         other_peaks=other,
                         breaks=None,
@@ -252,19 +298,28 @@ def process_window(
                     v2_ecg_labels = v2_labels
                 v2_ecg_keep = v2_ecg_labels == "accept"
                 v2_ecg_review = v2_ecg_labels == "review"
+                v2_ecg_reject = v2_ecg_labels == "reject"
+                breaks = max(0, len(pred) - 1) - len(ix)
                 stages = {
                     "before": {
                         "keep": np.ones(len(ix), dtype=bool),
                         "review": np.zeros(len(ix), dtype=bool),
+                        "reject": np.zeros(len(ix), dtype=bool),
                     },
                     "legacy": {
                         "keep": legacy_keep,
                         "review": np.zeros(len(ix), dtype=bool),
+                        "reject": ~legacy_keep,
                     },
-                    "v2": {"keep": v2_keep, "review": v2_review},
+                    "v2": {
+                        "keep": v2_keep,
+                        "review": v2_review,
+                        "reject": v2_reject,
+                    },
                     "v2_ecg": {
                         "keep": v2_ecg_keep,
                         "review": v2_ecg_review,
+                        "reject": v2_ecg_reject,
                     },
                 }
                 result = evaluate_rr(
@@ -276,6 +331,7 @@ def process_window(
                     stages,
                     complete=False,
                     tolerance_ms=tolerance_ms,
+                    breaks=breaks,
                 )
                 for stage, stage_data in result["stages"].items():
                     row: dict[str, Any] = {
@@ -294,6 +350,7 @@ def process_window(
                         "level": level,
                         "method": method,
                         "stage": stage,
+                        **_stage_meta(stage, config, method),
                         "in_overall_ecg": in_overall,
                         "ppg_ok": ppg_ok,
                         "n_peaks": int(len(pred)),
@@ -360,6 +417,8 @@ def _sums_table(
             "bad",
             "unmatched_accepted",
             "review",
+            "reject",
+            "breaks",
         ):
             counts[name] = int(round(counts[name]))
         metrics = metrics_from_counts(counts)
@@ -586,6 +645,11 @@ def run(
             }
     summary = {
         "config": str(config_path),
+        "legacy_threshold": float(config["threshold"]),
+        "v2_threshold": float(rejection_params(config)["accept_threshold"]),
+        "rejection_modes": ["v2_auto", "v2_ecg"],
+        "ppg_modes": ["auto", "off"],
+        "detectors": list(METHODS),
         "windows_csv": str(windows_path),
         "windows_total": len(windows),
         "windows_processed": len(results),
@@ -616,6 +680,11 @@ def run(
     )
     compact = {
         "config": str(config_path),
+        "legacy_threshold": float(config["threshold"]),
+        "v2_threshold": float(rejection_params(config)["accept_threshold"]),
+        "rejection_modes": ["v2_auto", "v2_ecg"],
+        "ppg_modes": ["auto", "off"],
+        "detectors": list(METHODS),
         "windows_total": len(windows),
         "windows_processed": len(results),
         "scenarios_per_window": 154,

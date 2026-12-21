@@ -13,6 +13,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 
+from .decision import decide_for_mode
 from .evaluation import NO_ESTIMATE, format_metric, match, metric
 
 __all__ = [
@@ -27,6 +28,7 @@ __all__ = [
     "metrics_from_counts",
     "peak_metrics",
     "stage_masks",
+    "stage_masks_from_features",
 ]
 
 
@@ -67,18 +69,72 @@ def stage_masks(
     all_true = np.ones(n, dtype=bool)
     none = np.zeros(n, dtype=bool)
     out: dict[str, dict[str, np.ndarray]] = {
-        "before": {"keep": all_true, "review": none},
+        "before": {"keep": all_true, "review": none, "reject": none},
     }
     if score is not None:
         sc = np.asarray(score, dtype=float)
-        out["legacy"] = {"keep": sc >= threshold, "review": none}
+        keep = sc >= threshold
+        out["legacy"] = {"keep": keep, "review": none, "reject": ~keep}
     else:
-        out["legacy"] = {"keep": none, "review": none}
+        out["legacy"] = {"keep": none, "review": none, "reject": none}
     if labels is not None:
         lab = np.asarray(labels, dtype=object)
-        out["v2"] = {"keep": lab == "accept", "review": lab == "review"}
+        out["v2"] = {
+            "keep": lab == "accept",
+            "review": lab == "review",
+            "reject": lab == "reject",
+        }
     else:
-        out["v2"] = {"keep": none, "review": none}
+        out["v2"] = {"keep": none, "review": none, "reject": none}
+    return out
+
+
+def stage_masks_from_features(
+    reasons: Sequence[Any],
+    score: Sequence[float | None],
+    params: Mapping[str, Any],
+    thresholds: Sequence[float],
+    *,
+    mode: str = "v2",
+    ppg_requested: bool = False,
+    ppg_available: bool = False,
+    ppg_influenced: bool = False,
+) -> dict[float, dict[str, np.ndarray]]:
+    """Маски решений для каждого порога из одних признаков.
+
+    Для каждого порога все три решения (accept/review/reject) заново
+    вычисляются единой функцией ``decision.decide_for_mode``; повторного
+    поиска пиков и фильтрации только прежних accept нет.
+    """
+    reason_lists = [
+        tuple(part for part in item.split("|") if part)
+        if isinstance(item, str)
+        else tuple(item)
+        for item in reasons
+    ]
+    scores = list(score)
+    out: dict[float, dict[str, np.ndarray]] = {}
+    for threshold in thresholds:
+        t = float(threshold)
+        labels = [
+            decide_for_mode(
+                reason_lists[k],
+                scores[k],
+                params,
+                mode=mode,
+                threshold=t,
+                ppg_requested=ppg_requested,
+                ppg_available=ppg_available,
+                ppg_influenced=ppg_influenced,
+            ).label
+            for k in range(len(reason_lists))
+        ]
+        arr = np.asarray(labels, dtype=object)
+        out[t] = {
+            "keep": arr == "accept",
+            "review": arr == "review",
+            "reject": arr == "reject",
+        }
     return out
 
 
@@ -92,6 +148,8 @@ def _stage_counts(
     idx: np.ndarray,
     ok: np.ndarray,
     error: np.ndarray,
+    reject: np.ndarray | None = None,
+    breaks: int = 0,
 ) -> dict[str, Any]:
     keep = np.asarray(keep, dtype=bool)
     valid = keep & ok
@@ -104,6 +162,10 @@ def _stage_counts(
     )
     reference = max(0, len(ref) - 1)
     proposed = int(len(ix))
+    if reject is not None:
+        reject_count = int(np.asarray(reject, dtype=bool).sum())
+    else:
+        reject_count = max(0, proposed - issued - review_count)
     tp = int((idx >= 0).sum())
     return {
         "tp": tp,
@@ -117,6 +179,8 @@ def _stage_counts(
         "bad": bad,
         "unmatched_accepted": int(issued - matched),
         "review": review_count,
+        "reject": reject_count,
+        "breaks": int(breaks),
         "complete": bool(complete),
     }
 
@@ -134,6 +198,8 @@ def metrics_from_counts(counts: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     bad = int(counts.get("bad", 0))
     unmatched = int(counts.get("unmatched_accepted", issued - matched))
     review = int(counts.get("review", 0))
+    reject = int(counts.get("reject", max(0, proposed - issued - review)))
+    breaks = int(counts.get("breaks", 0))
     complete = bool(counts.get("complete", False))
     wrong_num = (bad + issued - matched) if complete else None
     wrong_den = issued if complete else None
@@ -149,6 +215,8 @@ def metrics_from_counts(counts: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         "unmatched_accepted_share": metric(unmatched, issued),
         "wrong": metric(wrong_num, wrong_den),
         "review_share": metric(review, proposed),
+        "reject_share": metric(reject, proposed),
+        "breaks_share": metric(breaks, proposed + breaks),
     }
 
 
@@ -162,6 +230,7 @@ def evaluate_rr(
     *,
     complete: bool = False,
     tolerance_ms: float = 100.0,
+    breaks: int = 0,
 ) -> dict[str, Any]:
     """Оценка RR по этапам на одних и тех же предложениях пиков.
 
@@ -182,6 +251,7 @@ def evaluate_rr(
     for name, masks in stages.items():
         keep = np.asarray(masks.get("keep", np.zeros(len(ix), dtype=bool)), dtype=bool)
         review = masks.get("review")
+        reject = masks.get("reject")
         counts = _stage_counts(
             ref,
             pred,
@@ -192,6 +262,8 @@ def evaluate_rr(
             idx,
             ok,
             error,
+            reject=reject,
+            breaks=breaks,
         )
         out_stages[name] = {
             "counts": counts,
@@ -218,6 +290,8 @@ def aggregate_counts(
         "bad",
         "unmatched_accepted",
         "review",
+        "reject",
+        "breaks",
     )
     total: dict[str, Any] = {key: 0 for key in keys}
     total["absolute_ms"] = 0.0

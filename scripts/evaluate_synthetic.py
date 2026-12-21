@@ -41,7 +41,10 @@ from vkr.evaluation_v2 import (  # noqa: E402
     metrics_from_counts,
     stage_masks,
 )
-from vkr.interval_rejection import assess_intervals  # noqa: E402
+from vkr.interval_rejection import (  # noqa: E402
+    assess_intervals_multi,
+    rejection_params,
+)
 from vkr.noise import variants_v2  # noqa: E402
 from vkr.rejection import assess  # noqa: E402
 
@@ -113,8 +116,11 @@ def make_synthetic(
     return y[:, None], truth, {"rr_s": rr_values, "beats": meta}
 
 
-def make_pause_ecg(fs: int, seconds: int = 30) -> tuple[np.ndarray, np.ndarray]:
+def make_pause_ecg(
+    fs: int, seconds: int = 30, seed: int = 20261219
+) -> tuple[np.ndarray, np.ndarray]:
     """Контроль: реальная пауза 1.6 с без потери сигнала."""
+    rng = np.random.default_rng(seed + fs + 17)
     n = fs * seconds
     t = np.arange(n, dtype=float) / fs
     peaks: list[int] = [int(round(0.5 * fs))]
@@ -129,11 +135,15 @@ def make_pause_ecg(fs: int, seconds: int = 30) -> tuple[np.ndarray, np.ndarray]:
     for p in truth:
         y += np.exp(-0.5 * ((t - p / fs) / 0.022) ** 2)
         y += 0.18 * np.exp(-0.5 * ((t - p / fs - 0.24) / 0.05) ** 2)
+    y += rng.normal(0.0, 0.003, n)
     return y[:, None], truth
 
 
-def make_polarity_ecg(fs: int, seconds: int = 30) -> tuple[np.ndarray, np.ndarray]:
+def make_polarity_ecg(
+    fs: int, seconds: int = 30, seed: int = 20261219
+) -> tuple[np.ndarray, np.ndarray]:
     """Контроль формы: часть комплексов инвертирована, ритм ровный."""
+    rng = np.random.default_rng(seed + fs + 29)
     n = fs * seconds
     t = np.arange(n, dtype=float) / fs
     truth = np.arange(int(0.5 * fs), n - int(0.35 * fs), int(round(0.8 * fs)))
@@ -142,11 +152,12 @@ def make_polarity_ecg(fs: int, seconds: int = 30) -> tuple[np.ndarray, np.ndarra
         sign = -1.0 if k % 5 == 2 else 1.0
         y += sign * np.exp(-0.5 * ((t - p / fs) / 0.022) ** 2)
         y += sign * 0.18 * np.exp(-0.5 * ((t - p / fs - 0.24) / 0.05) ** 2)
+    y += rng.normal(0.0, 0.003, n)
     return y[:, None], truth
 
 
-def peak_cases(fs: int) -> dict[str, dict[str, Any]]:
-    x, truth, _ = make_synthetic(fs)
+def peak_cases(fs: int, seed: int = 20261219) -> dict[str, dict[str, Any]]:
+    x, truth, _ = make_synthetic(fs, seed=seed)
     cases: dict[str, dict[str, Any]] = {}
     cases["clean"] = {"x": x, "truth": truth, "proposals": truth.copy()}
     cases["deleted_peak"] = {
@@ -187,9 +198,9 @@ def peak_cases(fs: int) -> dict[str, dict[str, Any]]:
     xa[int(truth[len(truth) // 2]) :] *= 0.5
     cases["amplitude_change"] = {"x": xa, "truth": truth, "proposals": truth.copy()}
     cases["inversion"] = {"x": -x, "truth": truth, "proposals": truth.copy()}
-    xp, tp = make_pause_ecg(fs)
+    xp, tp = make_pause_ecg(fs, seed=seed)
     cases["single_long_interval"] = {"x": xp, "truth": tp, "proposals": tp.copy()}
-    xpol, tpol = make_polarity_ecg(fs)
+    xpol, tpol = make_polarity_ecg(fs, seed=seed)
     cases["polarity_variation"] = {
         "x": xpol,
         "truth": tpol,
@@ -202,9 +213,11 @@ def peak_cases(fs: int) -> dict[str, dict[str, Any]]:
     return cases
 
 
-def waveform_cases(fs: int, config: dict[str, Any]) -> list[dict[str, Any]]:
+def waveform_cases(
+    fs: int, config: dict[str, Any], seed: int = 20261219
+) -> list[dict[str, Any]]:
     """Сценарии порчи волны: variants_v2 и собственные контролируемые искажения."""
-    x, truth, _ = make_synthetic(fs)
+    x, truth, _ = make_synthetic(fs, seed=seed)
     out: list[dict[str, Any]] = []
     for y, tag, details in variants_v2(x, fs, f"synthetic{fs}", config, peaks=truth):
         if tag["kind"] == "control":
@@ -238,7 +251,7 @@ def waveform_cases(fs: int, config: dict[str, Any]) -> list[dict[str, Any]]:
         )
     # Собственные искажения, которых нет в variants_v2.
     n = len(x)
-    rng = np.random.default_rng(20261219 + fs)
+    rng = np.random.default_rng(seed + fs)
     a, b = n // 3, n // 3 + fs
     own: list[tuple[str, np.ndarray, int | None, int | None]] = []
     own.append(("inversion", -x, None, None))
@@ -304,10 +317,13 @@ def _v2_labels(
     fs: int,
     config: dict[str, Any],
     ix: np.ndarray,
+    threshold: float | None = None,
 ) -> np.ndarray:
-    results = assess_intervals(
-        x, proposals, fs, config, other_peaks=None, breaks=None, ppg_ok=False
-    )
+    params = rejection_params(config)
+    t = float(params["accept_threshold"] if threshold is None else threshold)
+    results = assess_intervals_multi(
+        x, proposals, fs, config, [t], other_peaks=None, breaks=None, ppg_ok=False
+    )[t]
     by_end = {int(r.end): r.decision.label for r in results}
     labels = np.full(len(ix), "start_or_gap", dtype=object)
     for k, i in enumerate(ix):
@@ -315,6 +331,35 @@ def _v2_labels(
         if end in by_end:
             labels[k] = by_end[end]
     return labels
+
+
+def _stage_meta(
+    stage: str, config: dict[str, Any] | None, detector: str
+) -> dict[str, Any]:
+    config = config or {}
+    if stage == "before":
+        return {
+            "version": "no_rejection",
+            "threshold": 0.0,
+            "rejection_mode": "no_rejection",
+            "ppg_mode": "off",
+            "detector": detector,
+        }
+    if stage == "legacy":
+        return {
+            "version": "legacy",
+            "threshold": float(config["threshold"]),
+            "rejection_mode": "legacy",
+            "ppg_mode": "off",
+            "detector": detector,
+        }
+    return {
+        "version": "v2",
+        "threshold": float(rejection_params(config)["accept_threshold"]),
+        "rejection_mode": "v2_ecg",
+        "ppg_mode": "off",
+        "detector": detector,
+    }
 
 
 def evaluate_case(
@@ -327,10 +372,12 @@ def evaluate_case(
     complete: bool = True,
 ) -> dict[str, Any]:
     threshold = float(config["threshold"])
+    v2_threshold = float(rejection_params(config)["accept_threshold"])
     ix, rr = intervals(proposals, x[:, 0], fs)
     _, legacy_score = _legacy_scores(x, proposals, fs, threshold)
-    labels = _v2_labels(x, proposals, fs, config, ix)
+    labels = _v2_labels(x, proposals, fs, config, ix, threshold=v2_threshold)
     stages = stage_masks(labels, legacy_score, threshold)
+    breaks = max(0, len(proposals) - 1) - len(ix)
     return evaluate_rr(
         truth,
         proposals,
@@ -340,6 +387,7 @@ def evaluate_case(
         stages,
         complete=complete,
         tolerance_ms=float(config["tolerance_ms"]),
+        breaks=breaks,
     )
 
 
@@ -467,6 +515,7 @@ def _plot_waveform_examples(
 def run(config_path: Path, out_dir: Path, docs_dir: Path) -> dict[str, Any]:
     config = json.loads(config_path.read_text())
     threshold = float(config["threshold"])
+    v2_threshold = float(rejection_params(config)["accept_threshold"])
     out_dir.mkdir(parents=True, exist_ok=True)
     docs_dir.mkdir(parents=True, exist_ok=True)
     peak_rows: list[dict[str, Any]] = []
@@ -475,6 +524,8 @@ def run(config_path: Path, out_dir: Path, docs_dir: Path) -> dict[str, Any]:
     summary: dict[str, Any] = {
         "config": str(config_path),
         "threshold": threshold,
+        "legacy_threshold": threshold,
+        "v2_threshold": v2_threshold,
         "rates": config["rates"],
         "peak_corruption": {},
         "waveform_corruption": {},
@@ -491,6 +542,7 @@ def run(config_path: Path, out_dir: Path, docs_dir: Path) -> dict[str, Any]:
                     "fs": fs,
                     "case": name,
                     "stage": stage,
+                    **_stage_meta(stage, config, "proposals"),
                     **flatten_counts(data["counts"]),
                     **flatten_metrics(data["metrics"]),
                 }
@@ -523,8 +575,9 @@ def run(config_path: Path, out_dir: Path, docs_dir: Path) -> dict[str, Any]:
             truth = case["truth"]
             ix, rr = intervals(truth, x[:, 0], fs)
             _, legacy_score = _legacy_scores(x, truth, fs, threshold)
-            labels = _v2_labels(x, truth, fs, config, ix)
+            labels = _v2_labels(x, truth, fs, config, ix, threshold=v2_threshold)
             stages = stage_masks(labels, legacy_score, threshold)
+            breaks = max(0, len(truth) - 1) - len(ix)
             result = evaluate_rr(
                 truth,
                 truth,
@@ -534,6 +587,7 @@ def run(config_path: Path, out_dir: Path, docs_dir: Path) -> dict[str, Any]:
                 stages,
                 complete=True,
                 tolerance_ms=float(config["tolerance_ms"]),
+                breaks=breaks,
             )
             corrupted = _corrupted_interval_mask(truth, ix, case["start"], case["stop"])
             dropped = max(0, len(truth) - 1 - len(ix))
@@ -547,6 +601,7 @@ def run(config_path: Path, out_dir: Path, docs_dir: Path) -> dict[str, Any]:
                     "level": case["level"],
                     "target": case["target"],
                     "stage": stage,
+                    **_stage_meta(stage, config, "known_peaks"),
                     "reference_intervals": max(0, len(truth) - 1),
                     "dropped_intervals": int(dropped),
                     "corrupted_intervals": int(corrupted.sum()),
@@ -595,6 +650,7 @@ def run(config_path: Path, out_dir: Path, docs_dir: Path) -> dict[str, Any]:
                         "level": case["level"],
                         "method": method,
                         "stage": stage,
+                        **_stage_meta(stage, config, method),
                         **flatten_counts(data["counts"]),
                         **flatten_metrics(data["metrics"]),
                     }
@@ -628,6 +684,8 @@ def run(config_path: Path, out_dir: Path, docs_dir: Path) -> dict[str, Any]:
     compact = {
         "config": str(config_path),
         "threshold": threshold,
+        "legacy_threshold": threshold,
+        "v2_threshold": v2_threshold,
         "rates": config["rates"],
         "peak_corruption": {},
         "waveform_corruption": {},

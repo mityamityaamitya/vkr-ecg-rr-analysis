@@ -35,9 +35,10 @@ if str(ROOT / "src") not in sys.path:
 from vkr.data import read  # noqa: E402
 from vkr.evaluation import metric  # noqa: E402
 from vkr.evaluation_v2 import flatten_metrics  # noqa: E402
-from vkr.interval_rejection import assess_intervals, rejection_params  # noqa: E402
+from vkr.interval_rejection import rejection_params  # noqa: E402
 from vkr.ppg import analyze_ppg  # noqa: E402
 from vkr.quality import group, quality  # noqa: E402
+from vkr.rejection import assess_intervals_for_mode  # noqa: E402
 
 DEFAULT_CONFIG = ROOT / "configs/v2.json"
 DEFAULT_SEGMENTS = ROOT / "results/tables/segments.csv"
@@ -156,6 +157,11 @@ def process_segment(
             "segment": segment,
             "fs": fs,
             "method": method,
+            "version": "v2",
+            "threshold": float(rejection_params(config)["accept_threshold"]),
+            "rejection_mode": "v2_ecg|v2_ppg",
+            "ppg_mode": "off|on",
+            "detector": method,
             "n_peaks": int(len(peaks_abs[method])),
             "n_intervals": 0,
             "ecg_accept": 0,
@@ -209,10 +215,11 @@ def process_segment(
                 if len(pred) < 2:
                     continue
                 other = peaks_rel["neurokit" if method == "xqrs" else "xqrs"]
-                results_ecg = assess_intervals(
+                results_ecg = assess_intervals_for_mode(
                     x,
                     pred,
                     fs,
+                    "v2_ecg",
                     config,
                     other_peaks=other if len(other) else None,
                     breaks=None,
@@ -220,10 +227,11 @@ def process_segment(
                 )
                 ppg_info = analyze_ppg(x, pred, fs, p, ppg_ok)
                 if ppg_info["available"]:
-                    results_ppg = assess_intervals(
+                    results_ppg = assess_intervals_for_mode(
                         x,
                         pred,
                         fs,
+                        "v2_ppg",
                         config,
                         other_peaks=other if len(other) else None,
                         breaks=None,
@@ -672,6 +680,11 @@ def run(
         )
     summary = {
         "config": str(config_path),
+        "legacy_threshold": float(config["threshold"]),
+        "v2_threshold": float(rejection_params(config)["accept_threshold"]),
+        "rejection_modes": ["v2_ecg", "v2_ppg"],
+        "ppg_modes": ["off", "on"],
+        "detectors": list(METHODS),
         "segments_csv": str(segments_path),
         "batch_dir": str(batch_dir),
         "records": len({s["record"] for s in segments}),
@@ -705,6 +718,11 @@ def run(
     )
     compact = {
         "config": str(config_path),
+        "legacy_threshold": float(config["threshold"]),
+        "v2_threshold": float(rejection_params(config)["accept_threshold"]),
+        "rejection_modes": ["v2_ecg", "v2_ppg"],
+        "ppg_modes": ["off", "on"],
+        "detectors": list(METHODS),
         "records": summary["records"],
         "segments": summary["segments"],
         "segments_processed": summary["segments_processed"],

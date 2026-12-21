@@ -136,7 +136,7 @@ def test_evaluate():
     before, after, _ = evaluate(ref, p, 100, ix, rr, np.zeros(3), C, True)
     assert before["matched"] == 1 and before["fn"] == before["fp"] == 1
     assert before["wrong"] == 2 / 3 and before["over50"] == 0
-    assert after["coverage"] == 0 and np.isnan(after["mae"])
+    assert after["coverage"] == 0 and after["mae"] == "нет оценки"
 
 
 def test_split():

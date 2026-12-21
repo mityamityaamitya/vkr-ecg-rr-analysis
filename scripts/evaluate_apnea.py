@@ -46,7 +46,8 @@ from vkr.evaluation_v2 import (  # noqa: E402
     flatten_metrics,
     metrics_from_counts,
 )
-from vkr.interval_rejection import assess_intervals  # noqa: E402
+from vkr.interval_rejection import rejection_params  # noqa: E402
+from vkr.rejection import assess_intervals_for_mode  # noqa: E402
 
 DEFAULT_CONFIG = ROOT / "configs/v2.json"
 DEFAULT_DATA = ROOT.parent / "data/apnea-ecg"
@@ -60,6 +61,35 @@ PUBLISHED = {
     ("xqrs", "before"): (2434939, 2065480, 48403800, 489670),
     ("xqrs", "legacy"): (891293, 828498, 2451610, 635),
 }
+
+
+def _stage_meta(
+    stage: str, config: dict[str, Any] | None, method: str
+) -> dict[str, Any]:
+    config = config or {}
+    if stage == "before":
+        return {
+            "version": "no_rejection",
+            "threshold": 0.0,
+            "rejection_mode": "no_rejection",
+            "ppg_mode": "off",
+            "detector": method,
+        }
+    if stage == "legacy":
+        return {
+            "version": "legacy",
+            "threshold": float(config["threshold"]),
+            "rejection_mode": "legacy",
+            "ppg_mode": "off",
+            "detector": method,
+        }
+    return {
+        "version": "v2",
+        "threshold": float(rejection_params(config)["accept_threshold"]),
+        "rejection_mode": "v2_ecg",
+        "ppg_mode": "off",
+        "detector": method,
+    }
 
 
 def _read_stream(path: Path) -> list[dict[str, str]]:
@@ -90,20 +120,25 @@ def _evaluate_method(
     rr = rr_all[ix]
     v2_keep = proposed & (v2_labels == "accept")
     v2_review = proposed & (v2_labels == "review")
+    v2_reject = proposed & (v2_labels == "reject")
     stages = {
         "before": {
             "keep": np.ones(len(ix), dtype=bool),
             "review": np.zeros(len(ix), dtype=bool),
+            "reject": np.zeros(len(ix), dtype=bool),
         },
         "legacy": {
             "keep": legacy_keep[ix],
             "review": np.zeros(len(ix), dtype=bool),
+            "reject": ~legacy_keep[ix],
         },
         "v2": {
             "keep": v2_keep[ix],
             "review": v2_review[ix],
+            "reject": v2_reject[ix],
         },
     }
+    breaks = max(0, len(peaks) - 1) - int(proposed.sum())
     return evaluate_rr(
         ref,
         peaks,
@@ -113,6 +148,7 @@ def _evaluate_method(
         stages,
         complete=True,
         tolerance_ms=float(config["tolerance_ms"]),
+        breaks=breaks,
     )
 
 
@@ -158,10 +194,11 @@ def process_record(job: tuple[str, dict[str, Any], str, str]) -> dict[str, Any]:
                 continue
             other = local["neurokit" if method == "xqrs" else "xqrs"]
             t1 = time.perf_counter()
-            results = assess_intervals(
+            results = assess_intervals_for_mode(
                 x,
                 peaks_local,
                 fs,
+                "v2_ecg",
                 config,
                 other_peaks=other,
                 breaks=None,
@@ -232,10 +269,11 @@ def process_window(job: tuple[dict[str, Any], dict[str, Any], str]) -> dict[str,
     for method in ("xqrs", "neurokit"):
         peaks = meta["peaks"][method]
         other = meta["peaks"]["neurokit" if method == "xqrs" else "xqrs"]
-        results = assess_intervals(
+        results = assess_intervals_for_mode(
             x,
             peaks,
             fs,
+            "v2_ecg",
             config,
             other_peaks=other,
             breaks=np.isnan(x[:, 0]),
@@ -281,6 +319,7 @@ def _summary_rows(
     *,
     key_fields: tuple[str, ...],
     complete: bool = True,
+    config: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Суммы по записям/окнам и метрики из сумм."""
     groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
@@ -306,6 +345,7 @@ def _summary_rows(
                         **base,
                         "method": method,
                         "stage": stage,
+                        **_stage_meta(stage, config, method),
                         "n_items": len(method_items),
                         **flatten_counts(counts),
                         **flatten_metrics(metrics),
@@ -450,6 +490,7 @@ def _leave_one_out(
                     "excluded": "|".join(sorted(excluded)),
                     "method": method,
                     "stage": stage,
+                    **_stage_meta(stage, config, method),
                     "n_records": len({it["record"] for it in subset}),
                     **flatten_counts(counts),
                     **flatten_metrics(metrics),
@@ -546,6 +587,7 @@ def run(
         ],
         key_fields=(),
         complete=True,
+        config=config,
     )
     _write_csv(out_dir / "full_records.csv", full_rows)
     _write_csv(out_dir / "full_summary.csv", full_summary)
@@ -595,11 +637,13 @@ def run(
         window_items,
         key_fields=("source",),
         complete=True,
+        config=config,
     )
     window_summary_all = _summary_rows(
         window_items,
         key_fields=(),
         complete=True,
+        config=config,
     )
     _write_csv(out_dir / "windows.csv", window_rows)
     _write_csv(out_dir / "windows_summary.csv", window_summary + window_summary_all)
@@ -626,6 +670,11 @@ def run(
     summary = {
         "config": str(config_path),
         "records": len(names),
+        "legacy_threshold": float(config["threshold"]),
+        "v2_threshold": float(rejection_params(config)["accept_threshold"]),
+        "rejection_mode": "v2_ecg",
+        "ppg_mode": "off",
+        "detectors": ["xqrs", "neurokit"],
         "reference": "qrs_machine",
         "reference_note": (
             "Метки N (qrs) в Apnea-ECG машинные, не экспертные; "
@@ -665,6 +714,11 @@ def run(
     compact = {
         "config": str(config_path),
         "records": len(names),
+        "legacy_threshold": float(config["threshold"]),
+        "v2_threshold": float(rejection_params(config)["accept_threshold"]),
+        "rejection_mode": "v2_ecg",
+        "ppg_mode": "off",
+        "detectors": ["xqrs", "neurokit"],
         "reference": "qrs_machine",
         "reference_note": summary["reference_note"],
         "groups_note": summary["groups_note"],
