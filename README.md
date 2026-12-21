@@ -12,11 +12,8 @@
 export UV_CACHE_DIR="$PWD/.uv_cache" PYTHONPATH=src MPLCONFIGDIR="$PWD/.mpl"
 uv sync --frozen --offline
 source .venv/bin/activate
-python scripts/inventory.py ../data -o docs/inventory.csv
-python -m vkr check
-python -m vkr pilot
-python -m vkr batch --workers 7
-python scripts/validate_results.py
+# Проверка ранее сохранённых результатов v1
+python scripts/validate_results.py --results-dir results
 shasum -a 256 -c docs/results/checksums.sha256
 pytest -q
 ruff check
@@ -34,32 +31,40 @@ mypy src
 export PYTHONPATH=src MPLCONFIGDIR="$PWD/.mpl"
 source .venv/bin/activate
 
-# Финальные прогоны baseline (legacy) и candidate (v2)
-python -m vkr pilot --config configs/v2.json --results-dir results/v2/20261219-v2 --run-id 20261219-v2 --workers 8 --rejection-mode legacy
-python -m vkr pilot --config configs/v2.json --results-dir results/v2/20261219-v2 --run-id 20261219-v2 --workers 8 --rejection-mode v2
-python -m vkr batch --config configs/v2.json --results-dir results/v2/20261219-v2 --run-id 20261219-v2 --workers 8 --rejection-mode legacy
-python -m vkr batch --config configs/v2.json --results-dir results/v2/20261219-v2 --run-id 20261219-v2 --workers 8 --rejection-mode v2
-
 # Проверка сохранённых результатов
 python scripts/validate_results.py --results-dir results/v2/20261219-v2/baseline
 python scripts/validate_results.py --results-dir results/v2/20261219-v2/candidate
-
-# Отдельные расчёты v2
-python scripts/reproduce_cases.py
-python scripts/sample_windows.py --config configs/v2.json --out results/v2/20261219-v2/noise/windows.csv
-python scripts/evaluate_synthetic.py --config configs/v2.json
-python scripts/evaluate_apnea.py --config configs/v2.json --tables results/v2/20261219-v2/baseline/tables
-python scripts/evaluate_mimic.py --config configs/v2.json --windows results/v2/20261219-v2/noise/windows.csv --segments results/v2/20261219-v2/baseline/tables/segments.csv
-python scripts/select_threshold.py --config configs/v2.json
-python scripts/evaluate_ppg.py --config configs/v2.json --windows results/v2/20261219-v2/noise/windows.csv --segments results/v2/20261219-v2/baseline/tables/segments.csv
-python scripts/evaluate_long_mimic.py --config configs/v2.json --segments results/v2/20261219-v2/baseline/tables/segments.csv --records results/v2/20261219-v2/baseline/tables/records.csv --batch results/v2/20261219-v2/baseline/tables/batch
-python scripts/review_set.py build
-python scripts/review_set.py validate
-python scripts/review_set.py resolve
-python scripts/review_set.py evaluate
 ```
 
+Команды полного воспроизведения версии 2 сохранены в README коммита `93fb21c` (`git show 93fb21c:README.md`). Их пути указывают на архив. Для повторного расчёта этой версии используйте отдельную копию проекта с тем же расположением исходных данных.
+
 Параметры v2 и единицы измерения — в `configs/v2.json` и `docs/v2-spec.md`; порог `accept_threshold=0.75` заморожен в `results/v2/20261219-v2/ppg/frozen_params.json`. Сырые волны и данные пациентов в `docs/` не публикуются.
+
+## Проверка интервалов после v2. Этапы 1 и 2
+
+[Короткий отчёт](docs/experiment-report-next.md) и [правила эксперимента](docs/experiment-protocol-next.md).
+Для повторения нужны локальные данные и сохранённые таблицы v2, включая `baseline/tables/batch` и `noise/windows.csv`. Большие файлы хранятся вне Git. Команды запускаются из `code` после настройки окружения выше.
+
+```bash
+run_id="$(date +%Y%m%d-%H%M%S)-next"
+run_dir="results/next/$run_id"
+python scripts/reproduce_cases.py --out-dir "$run_dir/repro" --print-table
+python scripts/run_next.py all --run-id "$run_id" --workers 8
+python scripts/validate_results.py --next-dir "$run_dir"
+```
+
+Отдельные расчёты можно добавлять в один прогон по одному разу. Вместо `all` укажите `synthetic`, `threshold`, `apnea`, `mimic` или `long`. Для `threshold` сначала нужен `synthetic`. После изменения входов или правил задайте новый идентификатор. В контрольном прогоне `20261221-audit` основным детектором выбран NeuroKit2. XQRS нужен для проверки разногласий между детекторами.
+
+`configs/next.json` задаёт условия сравнения. Для работы с выбранным порогом 0,60 используйте `frozen_config.json`. Файл `frozen_params.json` содержит обоснование выбора и контрольную сумму настроек. Сверяйте их через `--next-dir` до работы с ручными метками. Для проверки только пилота выполните следующие команды.
+
+```bash
+run_dir="results/next/20261221-audit"
+pilot_dir="results/next/$(date +%Y%m%d-%H%M%S)-pilot"
+python -m vkr pilot --config "$run_dir/frozen_config.json" --results-dir "$pilot_dir" --workers 2
+python scripts/validate_results.py --results-dir "$pilot_dir/candidate" --pilot-only
+```
+
+Команда `python -m vkr batch` требует тот же каталог, конфигурацию и режим, что и пилот. После полного запуска проверьте результаты без `--pilot-only`. Для разных режимов задавайте разные каталоги. Запуск без явного пути использует `results/next/`.
 
 ## Ремонт и проверка
 
