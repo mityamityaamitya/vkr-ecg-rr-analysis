@@ -302,6 +302,12 @@ def test_signal_mode_chart_clickmode_and_hover_badge():
     assert "✓ принят" in badges
 
 
+def _expected_v2_threshold():
+    # В переносимой копии доступна конфигурация сравнения, но нет рабочего прогона.
+    frozen = CODE_ROOT / "results/next/20261221-audit/frozen_config.json"
+    return "0.60" if frozen.is_file() else "0.75"
+
+
 def test_signal_mode_first_screen_chart_height_and_cards_order():
     """Первый экран 1366×768: график компактный, карточки сразу после навигации."""
     at = _new_app()
@@ -324,7 +330,7 @@ def test_signal_mode_first_screen_chart_height_and_cards_order():
     assert "✓ принят" in markdown[v1_index]
     assert "порог 0.65" in markdown[v1_index]
     assert "✕ отклонён" in markdown[v2_index]
-    assert "порог 0.60" in markdown[v2_index]
+    assert f"порог {_expected_v2_threshold()}" in markdown[v2_index]
 
 
 def test_signal_mode_no_ppg_and_invalid_range():
@@ -856,7 +862,7 @@ def test_signal_mode_legacy_card_uses_slider_threshold_and_keeps_history():
     markdown = "\n".join(item.value for item in at.markdown)
     captions = "\n".join(item.value for item in at.caption)
     assert "**v1 (legacy), порог 0.40**" in markdown
-    assert "**v2_ecg, порог 0.60**" in markdown
+    assert f"**v2_ecg, порог {_expected_v2_threshold()}**" in markdown
     assert "Карточка v1 отражает активный порог ползунка." in captions
     assert "Историческая сводка v1 (порог 0.65)" in captions
 
@@ -920,3 +926,76 @@ def test_signal_mode_record_change_keeps_example_rr_selection():
     assert at.session_state["signal_example1_rr"] == 0
     markdown = "\n".join(item.value for item in at.markdown)
     assert "RR 1 из 3" in markdown
+
+
+def test_comparison_uses_only_visible_pairs_in_chart_order():
+    at = _new_app()
+    comparisons = [t.value for t in at.dataframe if "v1 legacy" in t.value.columns]
+    assert len(comparisons) == len(at.get("plotly_chart")) == 3
+    for i, table in enumerate(comparisons):
+        chart = _chart_spec(at, i)
+        markers = _trace(chart, "RR-интервалы (клик открывает признаки)")["customdata"]
+        assert list(table["№"]) == [rr[6] for rr in markers]
+        assert list(table["RR, мс"]) == pytest.approx([rr[4] for rr in markers])
+        assert list(table["v2_ecg"]) == [rr[3] for rr in markers]
+
+
+def test_x02_noise_demo_keeps_machine_annotations_separate_from_removed_peaks():
+    _require_record("x02")
+    _require_frozen_config()
+    at = _new_app()
+    at.button(key="quick_jump_x02").click().run()
+    at.number_input(key="signal_end_s").set_value(120.0).run()
+    at.number_input(key="signal_start_s").set_value(90.0).run()
+    at.number_input(key="signal_seed").set_value(42).run()
+    for level, counts in [
+        (None, [37, 37, 0, 0]),
+        (0.25, [37, 33, 4, 0]),
+        (0.55, [37, 23, 14, 0]),
+        (0.85, [37, 0, 35, 2]),
+    ]:
+        if level is not None:
+            at.selectbox(key="signal_noise_kind").set_value("weak").run()
+            at.selectbox(key="signal_noise_variant").set_value("attenuation").run()
+            at.selectbox(key="signal_noise_level").set_value(level).run()
+        assert not at.exception
+        assert [int(m.value) for m in at.metric][10:14] == counts
+        traces = _chart_spec(at)["data"]
+        assert any("Машинные метки" in trace["name"] for trace in traces)
+        assert not any("Исключённый пик" in trace["name"] for trace in traces)
+
+
+def test_rr_prev_next_ignore_repeated_chart_selection(monkeypatch):
+    from app import components
+
+    at = _new_app()
+    draw = components.render_signal_chart
+    key = "signal_example1_chart"
+    rr = _trace(_chart_spec(at, 0), "RR-интервалы (клик открывает признаки)")
+    event = [{"customdata": rr["customdata"][0]}]
+
+    def repeated_event(*args, **kwargs):
+        points = draw(*args, **kwargs)
+        return event if kwargs["key"] == key else points
+
+    monkeypatch.setattr(components, "render_signal_chart", repeated_event)
+    at.run()
+    assert at.session_state["signal_example1_rr"] == 0
+    at.button(key=f"{key}_next").click().run()
+    assert not at.exception
+    assert at.session_state["signal_example1_rr"] == 1
+    at.selectbox(key=f"{key}_rr_select").set_value(2).run()
+    assert at.session_state["signal_example1_rr"] == 2
+
+
+def test_threshold_caption_describes_only_selected_rule():
+    at = _new_app()
+    at.slider(key="signal_threshold").set_value(0.95).run()
+    assert not at.exception
+    captions = [item.value for item in at.caption if "Порядок порогов" in item.value]
+    assert "принятия 0.95" in captions[-1]
+    at.selectbox(key="signal_mode").set_value("no_rejection").run()
+    assert not at.exception
+    active = [item.value for item in at.caption if "Активный режим" in item.value]
+    assert "0.95" not in active[-1]
+    assert not any("Активный порог: 0.95" in item.value for item in at.caption)

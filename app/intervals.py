@@ -460,46 +460,6 @@ def decide_intervals(
                 )
             )
             continue
-        if canonical == "legacy":
-            dec = decision.decide_for_mode(
-                (),
-                item.score,
-                params,
-                mode="legacy",
-                threshold=float(threshold),
-            )
-            out.append(
-                make_interval_record(
-                    start=item.start,
-                    end=item.end,
-                    fs=feature_set.fs,
-                    decision_value=dec,
-                    features=item.features,
-                    legacy_score=item.legacy_score,
-                    reasons=dec.reasons,
-                    score=dec.score,
-                    version="legacy",
-                    legacy_reasons_pair=item.legacy_reasons_pair,
-                    legacy_scores_pair=item.legacy_scores_pair,
-                )
-            )
-            continue
-        if canonical == "no_rejection":
-            dec = decision.decide_for_mode((), None, params, mode="no_rejection")
-            out.append(
-                make_interval_record(
-                    start=item.start,
-                    end=item.end,
-                    fs=feature_set.fs,
-                    decision_value=dec,
-                    features=item.features,
-                    legacy_score=item.legacy_score,
-                    reasons=dec.reasons,
-                    score=dec.score,
-                    version="no_rejection",
-                )
-            )
-            continue
         dec = decision.decide_for_mode(
             item.base_reasons,
             item.score,
@@ -543,6 +503,8 @@ def decide_intervals(
                 ppg_available=item.ppg_available,
                 ppg_influenced=influenced,
                 version=item.version,
+                legacy_reasons_pair=item.legacy_reasons_pair,
+                legacy_scores_pair=item.legacy_scores_pair,
                 ppg_baseline_label=ppg_baseline_label,
             )
         )

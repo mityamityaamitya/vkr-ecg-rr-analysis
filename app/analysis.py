@@ -135,52 +135,20 @@ def analyze(
     peaks = inp.peaks
     other_peaks = inp.other_peaks
 
-    feature_set = compute_interval_features(
-        y,
-        peaks,
-        fs,
-        canonical,
-        cfg,
-        other_peaks=other_peaks,
-        breaks=None,
-        ppg_ok=None,
+    def evaluate(rule: str, cutoff: float) -> list[IntervalRecord]:
+        features = compute_interval_features(
+            y, peaks, fs, rule, cfg, other_peaks=other_peaks
+        )
+        return decide_intervals(features, rule, cutoff, cfg)
+
+    records = evaluate(canonical, threshold)
+    # Историческая сводка v1 сохраняет порог из конфигурации.
+    legacy_records = (
+        records
+        if canonical == "legacy" and threshold == legacy_threshold
+        else evaluate("legacy", legacy_threshold)
     )
-    records = decide_intervals(feature_set, canonical, float(threshold), cfg)
-
-    if canonical == "legacy":
-        legacy_features = feature_set
-    else:
-        legacy_features = compute_interval_features(
-            y,
-            peaks,
-            fs,
-            "legacy",
-            cfg,
-            other_peaks=other_peaks,
-            breaks=None,
-            ppg_ok=False,
-        )
-    legacy_records = decide_intervals(legacy_features, "legacy", legacy_threshold, cfg)
-
-    if canonical == "v2_ecg":
-        v2_features = feature_set
-        v2_records = (
-            records
-            if v2_threshold == float(threshold)
-            else decide_intervals(v2_features, "v2_ecg", v2_threshold, cfg)
-        )
-    else:
-        v2_features = compute_interval_features(
-            y,
-            peaks,
-            fs,
-            "v2_ecg",
-            cfg,
-            other_peaks=other_peaks,
-            breaks=None,
-            ppg_ok=False,
-        )
-        v2_records = decide_intervals(v2_features, "v2_ecg", v2_threshold, cfg)
+    v2_records = records if canonical == "v2_ecg" else evaluate("v2_ecg", v2_threshold)
 
     vis_lo = inp.vis_start - inp.load_start
     vis_hi = inp.vis_end - inp.load_start
@@ -193,32 +161,23 @@ def analyze(
         else None
     )
     visible_records = visible_slice(records, vis_lo, vis_hi)
-    visible_legacy = visible_slice(legacy_records, vis_lo, vis_hi)
-    visible_v2 = visible_slice(v2_records, vis_lo, vis_hi)
-    counts = counts_from_records(visible_records)
-    legacy_counts = counts_from_records(visible_legacy)
-    v2_counts = counts_from_records(visible_v2)
     complete = reference_complete(inp.reference_full, inp.vis_start, inp.vis_end)
-    metrics = metrics_from_records(
-        visible_records,
-        visible_peaks,
-        visible_reference,
-        fs,
-        complete=complete,
+
+    def summarize(visible: list[IntervalRecord]):
+        return counts_from_records(visible), metrics_from_records(
+            visible, visible_peaks, visible_reference, fs, complete=complete
+        )
+
+    counts, metrics = summarize(visible_records)
+    legacy_counts, legacy_metrics = (
+        (counts, metrics)
+        if legacy_records is records
+        else summarize(visible_slice(legacy_records, vis_lo, vis_hi))
     )
-    legacy_metrics = metrics_from_records(
-        visible_legacy,
-        visible_peaks,
-        visible_reference,
-        fs,
-        complete=complete,
-    )
-    v2_metrics = metrics_from_records(
-        visible_v2,
-        visible_peaks,
-        visible_reference,
-        fs,
-        complete=complete,
+    v2_counts, v2_metrics = (
+        (counts, metrics)
+        if v2_records is records
+        else summarize(visible_slice(v2_records, vis_lo, vis_hi))
     )
     return AnalysisResult(
         records=records,

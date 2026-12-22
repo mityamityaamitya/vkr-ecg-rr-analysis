@@ -733,7 +733,7 @@ def build_signal_figure(
             color="#6a1b9a",
             size=10,
             customdata=[int(state.load_start + p) for p in ref],
-            showlegend=False,
+            showlegend=state.spec.reference_source == "machine_n",
         )
     if (
         has_ecg
@@ -751,14 +751,16 @@ def build_signal_figure(
                 ecg_row,
                 (state.load_start + other) / fs,
                 y_vis[other - vis_lo, ecg_idx],
-                name="Второй детектор (разногласие)",
+                name="Пики второго детектора",
                 symbol="triangle-up",
                 color="#8e24aa",
                 size=6,
                 customdata=[int(state.load_start + p) for p in other],
             )
     excluded_samples: list[int] = []
-    if state.visible_reference is not None and len(state.visible_reference):
+    # В обычной записи координаты детектора и аннотаций могут отличаться.
+    # Пик исключали намеренно только в двух учебных примерах.
+    if state.use_passed_peaks and state.visible_reference is not None:
         ref_set = {int(p) for p in state.visible_reference}
         peak_set = {int(p) for p in visible_peaks}
         excluded_samples = sorted(
@@ -1119,49 +1121,25 @@ def handle_rr_selection(
     current_index: int | None,
     count: int,
 ) -> int | None:
-    """Новый индекс RR по событию выбора или ``None``.
-
-    Подпись последнего обработанного события хранится в
-    ``st.session_state[f"{key}_last_event"]``. Повторное старое событие после
-    перерисовки не возвращает предыдущий выбор. Смена ``figure_key``,
-    навигация или сброс очищают подпись.
-    """
+    """Обработать событие один раз, даже если Plotly вернул его при навигации."""
     selected = _selected_from_points(points)
     if selected is None:
+        clear_rr_selection(key)
+        return None
+    if not 0 <= selected < count:
         return None
     state_key = f"{key}_last_event"
-    signature = (str(figure_key), int(selected))
-    last = st.session_state.get(state_key)
-    last_figure: str | None = None
-    last_signature: Any = None
-    if isinstance(last, Mapping):
-        last_figure = last.get("figure_key")
-        last_signature = last.get("signature")
-    elif last is not None:
-        last_signature = last
-    if isinstance(last_signature, (list, tuple)):
-        last_signature = tuple(last_signature)
-    if last_figure is not None and last_figure != str(figure_key):
-        st.session_state.pop(state_key, None)
-        last_signature = None
-    if last_signature == signature:
+    signature = (figure_key, selected)
+    if st.session_state.get(state_key) == signature:
         return None
-    st.session_state[state_key] = {
-        "figure_key": str(figure_key),
-        "signature": signature,
-    }
-    if not (0 <= selected < int(count)):
-        return None
-    if current_index is not None and selected == int(current_index):
-        return None
-    return selected
+    st.session_state[state_key] = signature
+    return selected if selected != current_index else None
 
 
 def render_signal_chart(
     state: data_access.SignalState,
     *,
     key: str,
-    figure_key: str | None = None,
     selected_rr: int | None = None,
     show_original: bool = True,
     show_other: bool = False,
@@ -1182,14 +1160,7 @@ def render_signal_chart(
         width="stretch",
         config={"scrollZoom": True, "displayModeBar": "hover"},
     )
-    points = extract_selection_points(event)
-    if figure_key is not None:
-        figure_state_key = f"{key}_figure_key"
-        previous = st.session_state.get(figure_state_key)
-        if previous != figure_key:
-            st.session_state[figure_state_key] = figure_key
-            st.session_state.pop(f"{key}_last_event", None)
-    return points
+    return extract_selection_points(event)
 
 
 def render_blind_chart(
@@ -1443,102 +1414,56 @@ def _counts_line(counts: Mapping[str, int]) -> str:
 
 
 def render_comparison(
-    legacy_records: Sequence[IntervalRecord],
-    v2_records: Sequence[IntervalRecord],
-    legacy_counts: Mapping[str, int],
-    v2_counts: Mapping[str, int],
-    fs: int,
-    load_start: int,
-    *,
-    legacy_threshold: float,
-    v2_threshold: float,
-    source_label: str,
-    active_mode: str | None = None,
-    active_threshold: float | None = None,
-    active_record: IntervalRecord | None = None,
-    active_counts: Mapping[str, int] | None = None,
+    signal: data_access.SignalState, selected: IntervalRecord
 ) -> None:
-    """Сравнение v1 и v2_ecg; карточки — с фактическим порогом, таблица — историческая."""
-    canonical = "v2_auto" if active_mode == "v2" else active_mode
-    v1_card_threshold = (
-        float(active_threshold)
-        if canonical == "legacy" and active_threshold is not None
-        else float(legacy_threshold)
+    """Сводка и строки таблицы относятся к тем же парам, что и маркеры RR."""
+    active_v1 = signal.mode == "legacy"
+    v1_threshold = signal.threshold if active_v1 else signal.legacy_threshold
+    v1_counts = signal.counts if active_v1 else signal.legacy_counts
+    v1_records = signal.visible_records if active_v1 else signal.legacy_records
+    source = (
+        "известные синтетические пики"
+        if signal.use_passed_peaks
+        else "исходные детекции того же метода"
     )
-    v2_card_threshold = (
-        float(active_threshold)
-        if canonical == "v2_ecg" and active_threshold is not None
-        else float(v2_threshold)
-    )
-    v1_card_counts = (
-        active_counts
-        if canonical == "legacy" and active_counts is not None
-        else legacy_counts
-    )
-    v2_card_counts = (
-        active_counts
-        if canonical == "v2_ecg" and active_counts is not None
-        else v2_counts
-    )
-    st.subheader("Сравнение v1 (legacy) и v2_ecg на одном входе")
-    st.caption(
-        f"Одни и те же пики и один и тот же сигнал; источник — {source_label}. "
-        f"Историческая версия v1 (legacy), порог "
-        f"{format_threshold(legacy_threshold)}; v2_ecg, порог "
-        f"{format_threshold(v2_threshold)}."
-    )
-    if canonical in ("v2_ppg", "v2_auto"):
-        mode_label = MODE_LABELS[canonical]
-        if active_record is not None:
-            st.markdown(
-                f"**Активный режим: {mode_label}** (порог "
-                f"{format_threshold(active_threshold)}): "
-                f"{decision_badge(active_record.label)}, score "
-                f"{format_score(active_record.score)}."
+    st.caption(f"Сравниваем видимые пары на одном входе. Источник — {source}.")
+    if signal.mode in ("v2_ppg", "v2_auto"):
+        st.markdown(
+            f"**Активный режим: {MODE_LABELS[signal.mode]}** "
+            f"(порог {format_threshold(signal.threshold)}) · {decision_badge(selected.label)}"
+        )
+    left, right = st.columns(2)
+    left.markdown(f"**v1 (legacy), порог {format_threshold(v1_threshold)}**")
+    left.write(_counts_line(v1_counts))
+    if active_v1:
+        left.caption("Карточка v1 отражает активный порог ползунка.")
+        if signal.threshold != signal.legacy_threshold:
+            left.caption(
+                f"Историческая сводка v1 (порог {format_threshold(signal.legacy_threshold)}): "
+                f"{_counts_line(signal.legacy_counts)}."
             )
-        else:
-            st.markdown(f"**Активный режим: {mode_label}**.")
-        if active_counts is not None:
-            st.caption(f"Активный режим: {_counts_line(active_counts)}.")
-    cols = st.columns(2)
-    with cols[0]:
-        st.markdown(f"**v1 (legacy), порог {format_threshold(v1_card_threshold)}**")
-        st.write(_counts_line(v1_card_counts))
-        if canonical == "legacy" and active_threshold is not None:
-            st.caption("Карточка v1 отражает активный порог ползунка.")
-            if abs(float(active_threshold) - float(legacy_threshold)) > 1e-9:
-                st.caption(
-                    "Историческая сводка v1 (порог "
-                    f"{format_threshold(legacy_threshold)}): "
-                    f"{_counts_line(legacy_counts)}."
-                )
-    with cols[1]:
-        st.markdown(f"**v2_ecg, порог {format_threshold(v2_card_threshold)}**")
-        st.write(_counts_line(v2_card_counts))
-        if canonical == "v2_ecg" and active_threshold is not None:
-            st.caption("Карточка v2 отражает активный порог ползунка.")
-            if abs(float(active_threshold) - float(v2_threshold)) > 1e-9:
-                st.caption(
-                    "Историческая сводка v2_ecg (порог "
-                    f"{format_threshold(v2_threshold)}): "
-                    f"{_counts_line(v2_counts)}."
-                )
-    st.caption(
-        "Таблица сравнения историческая: v1 (legacy) с порогом "
-        f"{format_threshold(legacy_threshold)} и v2_ecg с порогом "
-        f"{format_threshold(v2_threshold)}."
-    )
-    rows: list[dict[str, Any]] = []
-    for index, (legacy, v2) in enumerate(zip(legacy_records, v2_records)):
+    right.markdown(f"**v2_ecg, порог {format_threshold(signal.v2_threshold)}**")
+    right.write(_counts_line(signal.v2_counts))
+
+    # Пары из контекста не попадают в таблицу. Пропущенная пара не сдвигает остальные.
+    v1 = {(r.start, r.end): r for r in v1_records}
+    v2 = {(r.start, r.end): r for r in signal.v2_records}
+    rows = []
+    for index, record in enumerate(signal.visible_records, start=1):
+        key = (record.start, record.end)
+        old, new = v1.get(key), v2.get(key)
         rows.append(
             {
-                "№": index + 1,
-                "RR, мс": round(legacy.duration_s * 1000.0, 1),
-                "v1 legacy": decision_badge(legacy.label),
-                "v2_ecg": decision_badge(v2.label),
-                "причины v2": ", ".join(v2.reasons) or "—",
-                "score v2": format_score(v2.score),
+                "№": index,
+                "RR, мс": round(record.duration_s * 1000, 1),
+                "v1 legacy": decision_badge(old.label)
+                if old
+                else "нет соответствующей пары",
+                "v2_ecg": decision_badge(new.label)
+                if new
+                else "нет соответствующей пары",
+                "причины v2": (", ".join(new.reasons) or "—") if new else "—",
+                "score v2": format_score(new.score) if new else "—",
             }
         )
-    if rows:
-        st.dataframe(rows, hide_index=True, width="stretch")
+    st.dataframe(rows, hide_index=True, width="stretch")

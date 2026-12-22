@@ -1,11 +1,4 @@
-"""Настройки, переходы и общий компонент разбора RR для всех вкладок.
-
-Модуль собирает в одном месте то, что раньше было размазано по
-``signal_mode.py``: значения по умолчанию и сброс настроек, параметры
-обычного и свободного расчёта, ключ окна для графика, сообщения о переходах
-и разбор выбранной пары RR. Вкладки примеров и записи используют один и тот
-же ``render_rr_analysis``.
-"""
+"""Настройки записи и общий разбор выбранного RR на трёх вкладках."""
 
 from __future__ import annotations
 
@@ -16,14 +9,6 @@ import streamlit as st
 
 from app import analysis, components, data_access, explanations, state
 from vkr.interval_rejection import rejection_params
-
-
-def _last_settings_key() -> str:
-    return state.KEY_SIGNAL_LAST_SETTINGS
-
-
-def _last_window_key() -> str:
-    return state.KEY_SIGNAL_LAST_WINDOW
 
 
 @dataclass(frozen=True)
@@ -85,66 +70,39 @@ def default_signal_settings(config: Mapping[str, Any]) -> SignalSettings:
     )
 
 
-def _optional_int(value: Any) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except TypeError, ValueError:
-        return None
-
-
-def _optional_str(value: Any) -> str | None:
-    if value is None:
-        return None
-    text = str(value)
-    return text if text else None
+# Одна привязка для начальных значений, виджетов и сброса.
+_SETTING_KEYS = {
+    "group": state.KEY_SIGNAL_GROUP,
+    "segment": state.KEY_SIGNAL_SEGMENT,
+    "start_s": state.KEY_SIGNAL_START,
+    "end_s": state.KEY_SIGNAL_END,
+    "detector": state.KEY_SIGNAL_DETECTOR,
+    "mode": state.KEY_SIGNAL_MODE,
+    "threshold": state.KEY_SIGNAL_THRESHOLD,
+    "noise_kind": state.KEY_SIGNAL_NOISE_KIND,
+    "noise_variant": state.KEY_SIGNAL_NOISE_VARIANT,
+    "noise_channel": state.KEY_SIGNAL_NOISE_CHANNEL,
+    "noise_level": state.KEY_SIGNAL_NOISE_LEVEL,
+    "seed": state.KEY_SIGNAL_SEED,
+    "show_other": state.KEY_SIGNAL_SHOW_OTHER,
+    "show_original": state.KEY_SIGNAL_SHOW_ORIGINAL,
+    "show_ppg": state.KEY_SIGNAL_SHOW_PPG,
+    "selected_rr": state.KEY_SIGNAL_SELECTED_RR,
+    "control_case": state.KEY_SIGNAL_CONTROL_CASE,
+}
 
 
 def settings_from_state() -> SignalSettings:
-    """Снимок настроек из session_state (после отрисовки виджетов)."""
     return SignalSettings(
-        group=str(st.session_state.get(state.KEY_SIGNAL_GROUP, "")),
-        segment=str(st.session_state.get(state.KEY_SIGNAL_SEGMENT, "")),
-        start_s=float(st.session_state.get(state.KEY_SIGNAL_START, 0.0)),
-        end_s=float(st.session_state.get(state.KEY_SIGNAL_END, 30.0)),
-        detector=str(st.session_state.get(state.KEY_SIGNAL_DETECTOR, "neurokit")),
-        mode=str(st.session_state.get(state.KEY_SIGNAL_MODE, "v2_ecg")),
-        threshold=float(st.session_state.get(state.KEY_SIGNAL_THRESHOLD, 0.6)),
-        noise_kind=str(st.session_state.get(state.KEY_SIGNAL_NOISE_KIND, "none")),
-        noise_variant=str(
-            st.session_state.get(state.KEY_SIGNAL_NOISE_VARIANT, "control")
-        ),
-        noise_channel=str(st.session_state.get(state.KEY_SIGNAL_NOISE_CHANNEL, "ecg")),
-        noise_level=float(st.session_state.get(state.KEY_SIGNAL_NOISE_LEVEL, 0.25)),
-        seed=int(st.session_state.get(state.KEY_SIGNAL_SEED, 20261219)),
-        show_other=bool(st.session_state.get(state.KEY_SIGNAL_SHOW_OTHER, False)),
-        show_original=bool(st.session_state.get(state.KEY_SIGNAL_SHOW_ORIGINAL, True)),
-        show_ppg=bool(st.session_state.get(state.KEY_SIGNAL_SHOW_PPG, True)),
-        selected_rr=_optional_int(st.session_state.get(state.KEY_SIGNAL_SELECTED_RR)),
-        control_case=_optional_str(st.session_state.get(state.KEY_SIGNAL_CONTROL_CASE)),
+        **{name: st.session_state[key] for name, key in _SETTING_KEYS.items()}
     )
 
 
-def apply_settings(settings: SignalSettings) -> None:
-    """Записать снимок настроек в session_state (сброс и быстрые переходы)."""
-    st.session_state[state.KEY_SIGNAL_GROUP] = settings.group
-    st.session_state[state.KEY_SIGNAL_SEGMENT] = settings.segment
-    st.session_state[state.KEY_SIGNAL_START] = float(settings.start_s)
-    st.session_state[state.KEY_SIGNAL_END] = float(settings.end_s)
-    st.session_state[state.KEY_SIGNAL_DETECTOR] = settings.detector
-    st.session_state[state.KEY_SIGNAL_MODE] = settings.mode
-    st.session_state[state.KEY_SIGNAL_THRESHOLD] = float(settings.threshold)
-    st.session_state[state.KEY_SIGNAL_NOISE_KIND] = settings.noise_kind
-    st.session_state[state.KEY_SIGNAL_NOISE_VARIANT] = settings.noise_variant
-    st.session_state[state.KEY_SIGNAL_NOISE_CHANNEL] = settings.noise_channel
-    st.session_state[state.KEY_SIGNAL_NOISE_LEVEL] = float(settings.noise_level)
-    st.session_state[state.KEY_SIGNAL_SEED] = int(settings.seed)
-    st.session_state[state.KEY_SIGNAL_SHOW_OTHER] = bool(settings.show_other)
-    st.session_state[state.KEY_SIGNAL_SHOW_ORIGINAL] = bool(settings.show_original)
-    st.session_state[state.KEY_SIGNAL_SHOW_PPG] = bool(settings.show_ppg)
-    st.session_state[state.KEY_SIGNAL_SELECTED_RR] = settings.selected_rr
-    st.session_state[state.KEY_SIGNAL_CONTROL_CASE] = settings.control_case
+def apply_settings(settings: SignalSettings, *, only_missing: bool = False) -> None:
+    for name, value in asdict(settings).items():
+        key = _SETTING_KEYS[name]
+        if not only_missing or key not in st.session_state:
+            st.session_state[key] = value
 
 
 def compute_kwargs(
@@ -272,27 +230,6 @@ def _clamp_index(value: Any, count: int) -> int:
     return index
 
 
-def _ensure_signal_defaults(config: Mapping[str, Any]) -> None:
-    defaults = default_signal_settings(config)
-    state.ensure(state.KEY_SIGNAL_GROUP, defaults.group)
-    state.ensure(state.KEY_SIGNAL_SEGMENT, defaults.segment)
-    state.ensure(state.KEY_SIGNAL_START, defaults.start_s)
-    state.ensure(state.KEY_SIGNAL_END, defaults.end_s)
-    state.ensure(state.KEY_SIGNAL_DETECTOR, defaults.detector)
-    state.ensure(state.KEY_SIGNAL_MODE, defaults.mode)
-    state.ensure(state.KEY_SIGNAL_THRESHOLD, defaults.threshold)
-    state.ensure(state.KEY_SIGNAL_NOISE_KIND, defaults.noise_kind)
-    state.ensure(state.KEY_SIGNAL_NOISE_VARIANT, defaults.noise_variant)
-    state.ensure(state.KEY_SIGNAL_NOISE_CHANNEL, defaults.noise_channel)
-    state.ensure(state.KEY_SIGNAL_NOISE_LEVEL, defaults.noise_level)
-    state.ensure(state.KEY_SIGNAL_SEED, defaults.seed)
-    state.ensure(state.KEY_SIGNAL_SHOW_OTHER, defaults.show_other)
-    state.ensure(state.KEY_SIGNAL_SHOW_ORIGINAL, defaults.show_original)
-    state.ensure(state.KEY_SIGNAL_SHOW_PPG, defaults.show_ppg)
-    state.ensure(state.KEY_SIGNAL_SELECTED_RR, defaults.selected_rr)
-    state.ensure(state.KEY_SIGNAL_CONTROL_CASE, defaults.control_case)
-
-
 def _render_decision_card(
     title: str,
     decision: explanations.V1Explanation | explanations.V2Explanation | None,
@@ -336,33 +273,28 @@ def _render_decision_cards(pair: explanations.PairExplanation, mode: str) -> Non
 
 
 def _render_origin_expander(
-    pair: explanations.PairExplanation,
-    *,
-    threshold: float,
-    accept_threshold: float,
-    reject_threshold: float,
+    pair: explanations.PairExplanation, reject_threshold: float
 ) -> None:
     with st.expander("Как получено решение", expanded=False):
+        mode = pair.mode
         st.markdown(pair.origin_text)
-        st.markdown(f"**{pair.mode.label}:** {pair.mode.headline}")
-        for ground in pair.grounds:
+        st.markdown(f"**{explanations.MODE_LABELS[mode.mode]}** · {mode.headline}")
+        for ground in mode.grounds:
             st.write(ground)
-        if pair.v1 is not None:
-            st.markdown(f"**v1:** {pair.v1.headline}")
-            for ground in pair.v1.grounds:
-                st.write(ground)
-        if pair.v2 is not None:
-            st.markdown(f"**v2:** {pair.v2.headline}")
-            for ground in pair.v2.grounds:
-                st.write(ground)
-        st.caption(
-            "Порядок порогов: сначала порог отклонения "
-            f"{explanations.format_threshold(reject_threshold)}, затем порог "
-            f"принятия {explanations.format_threshold(accept_threshold)}. "
-            f"Активный порог: {explanations.format_threshold(threshold)}; "
-            f"v1: {explanations.format_threshold(pair.v1_threshold)}; "
-            f"v2: {explanations.format_threshold(pair.v2_threshold)}."
-        )
+        if mode.mode.startswith("v2"):
+            st.caption(
+                f"Порядок порогов при решении по баллу · отклонения {reject_threshold:.2f}, "
+                f"принятия {explanations.format_threshold(mode.threshold)}."
+            )
+        # Подробности активного режима уже показаны выше.
+        for rule, name, details in (
+            ("legacy", "v1", pair.v1),
+            ("v2_ecg", "v2 по ЭКГ", pair.v2),
+        ):
+            if details is not None and rule != mode.mode:
+                st.markdown(f"**{name}** · {details.headline}")
+                for ground in details.grounds:
+                    st.write(ground)
 
 
 def _render_features_expander(
@@ -402,25 +334,20 @@ def render_rr_analysis(
     *,
     key: str,
     selected_key: str,
-    mode: str,
-    threshold: float,
-    accept_threshold: float,
     reject_threshold: float,
-    legacy_threshold: float,
     condition: str | None = None,
     default_selected: int | None = None,
     show_original: bool = True,
     show_other: bool = False,
     show_ppg: bool = True,
-    show_metrics: bool = True,
-    show_comparison: bool = True,
-    show_table: bool = True,
 ) -> int | None:
     """Общий разбор выбранной пары RR для вкладок примеров и записи.
 
     Возвращает 0-based индекс выбранной пары или ``None``, если на видимом
     участке нет RR-интервалов.
     """
+    mode = signal_state.mode
+    threshold = signal_state.threshold
     if condition:
         st.markdown(condition)
     for message in signal_state.messages:
@@ -447,7 +374,6 @@ def render_rr_analysis(
             new_selected = _clamp_index(widget_value, len(records))
             st.session_state[selected_key] = new_selected
             st.session_state[rendered_key] = new_selected
-            components.clear_rr_selection(chart_key)
             st.rerun()
 
     selected = st.session_state.get(selected_key)
@@ -458,7 +384,7 @@ def render_rr_analysis(
     # Новое окно не наследует индекс от старого. Ключи окон храним словарём
     # по chart_key: вкладки рендерятся в одном прогоне и не должны затирать
     # окно друг друга.
-    window_key = _last_window_key()
+    window_key = state.KEY_SIGNAL_LAST_WINDOW
     windows = st.session_state.get(window_key)
     if not isinstance(windows, Mapping):
         windows = {}
@@ -495,7 +421,7 @@ def render_rr_analysis(
         v2_record=v2_record,
         mode=mode,
         threshold=threshold,
-        legacy_threshold=legacy_threshold,
+        legacy_threshold=signal_state.legacy_threshold,
         v2_threshold=signal_state.v2_threshold,
         reject_threshold=reject_threshold,
         load_start=signal_state.load_start,
@@ -508,7 +434,6 @@ def render_rr_analysis(
         points = components.render_signal_chart(
             signal_state,
             key=chart_key,
-            figure_key=str(fk),
             selected_rr=selected,
             show_original=show_original,
             show_other=show_other,
@@ -531,7 +456,6 @@ def render_rr_analysis(
             st.session_state[selected_key] = new_selected
             st.session_state[select_key] = new_selected
             st.session_state[rendered_key] = new_selected
-            components.clear_rr_selection(chart_key)
             st.rerun()
 
         if st.session_state.get(select_key) != selected:
@@ -576,49 +500,21 @@ def render_rr_analysis(
         mode_label=explanations.MODE_LABELS.get(pair.mode.mode, pair.mode.mode),
         area_label=f"видимый участок {vis_start_s:.1f}–{vis_end_s:.1f} с",
     )
-    if show_metrics:
-        components.render_metrics(
-            signal_state.metrics,
-            source_label=signal_state.source_label,
-            title="Метрики относительно эталона",
-        )
-
-    _render_origin_expander(
-        pair,
-        threshold=threshold,
-        accept_threshold=accept_threshold,
-        reject_threshold=reject_threshold,
-    )
+    _render_origin_expander(pair, reject_threshold)
     _render_features_expander(record, signal_state, selected=selected)
-    if show_table:
-        with st.expander("Все интервалы", expanded=False):
-            components.render_rr_table(
-                records,
-                signal_state.fs,
-                signal_state.load_start,
-                selected_index=selected,
-            )
-
-    if show_comparison:
-        comparison_source = (
-            "известные синтетические пики"
-            if signal_state.use_passed_peaks
-            else "исходные детекции того же метода"
-        )
-        components.render_comparison(
-            signal_state.legacy_records,
-            signal_state.v2_records,
-            signal_state.legacy_counts,
-            signal_state.v2_counts,
+    with st.expander("Все интервалы", expanded=False):
+        components.render_rr_table(
+            records,
             signal_state.fs,
             signal_state.load_start,
-            legacy_threshold=legacy_threshold,
-            v2_threshold=signal_state.v2_threshold,
-            source_label=comparison_source,
-            active_mode=mode,
-            active_threshold=threshold,
-            active_record=record,
-            active_counts=signal_state.counts,
+            selected_index=selected,
+        )
+
+    with st.expander("Сравнение v1 и v2 на видимом участке"):
+        components.render_comparison(signal_state, record)
+    with st.expander("Метрики относительно эталона", expanded=False):
+        components.render_metrics(
+            signal_state.metrics, source_label=signal_state.source_label
         )
     return selected
 
@@ -671,11 +567,7 @@ def render_example_tab(
         signal_state,
         key=chart_key,
         selected_key=selected_key,
-        mode="v2_ecg",
-        threshold=threshold,
-        accept_threshold=float(params.get("accept_threshold", threshold)),
         reject_threshold=float(params.get("reject_threshold", 0.35)),
-        legacy_threshold=signal_state.legacy_threshold,
         condition=condition,
         default_selected=default_selected,
     )
@@ -712,7 +604,7 @@ def _apply_quick_jump(config: Mapping[str, Any], target: Mapping[str, Any]) -> N
         selected_rr=None,
     )
     apply_settings(settings)
-    st.session_state[_last_settings_key()] = settings
+    st.session_state[state.KEY_SIGNAL_LAST_SETTINGS] = settings
     st.session_state[state.KEY_SIGNAL_LAST_GROUP] = settings.group
     st.session_state[state.KEY_SIGNAL_LAST_SEGMENT] = settings.segment
     state.flash(state.KEY_SIGNAL_FLASH, str(target["message"]))
@@ -722,7 +614,7 @@ def _reset_signal_defaults(config: Mapping[str, Any]) -> None:
     status = data_access.frozen_config_status()
     defaults = default_signal_settings(config)
     apply_settings(defaults)
-    st.session_state[_last_settings_key()] = defaults
+    st.session_state[state.KEY_SIGNAL_LAST_SETTINGS] = defaults
     st.session_state[state.KEY_SIGNAL_LAST_GROUP] = defaults.group
     st.session_state[state.KEY_SIGNAL_LAST_SEGMENT] = defaults.segment
     state.flash(state.KEY_SIGNAL_FLASH, explanations.reset_message(status, config))
@@ -920,7 +812,7 @@ def _render_record_controls(
                 key=state.KEY_SIGNAL_SHOW_PPG,
             )
     settings = settings_from_state()
-    previous = st.session_state.get(_last_settings_key())
+    previous = st.session_state.get(state.KEY_SIGNAL_LAST_SETTINGS)
     transition = detect_transition(previous, settings)
     if transition is not None:
         if transition.reset_control_case:
@@ -929,7 +821,7 @@ def _render_record_controls(
             st.session_state[state.KEY_SIGNAL_SELECTED_RR] = None
             components.clear_rr_selection("signal_chart")
         st.info(transition.message)
-    st.session_state[_last_settings_key()] = settings
+    st.session_state[state.KEY_SIGNAL_LAST_SETTINGS] = settings
     return spec, settings, status
 
 
@@ -1039,7 +931,7 @@ def _render_noise_details(signal_state: data_access.SignalState) -> None:
 
 def render_record_tab(config: Mapping[str, Any]) -> None:
     """Вкладка «Запись и настройки»: управление, переходы и разбор RR."""
-    _ensure_signal_defaults(config)
+    apply_settings(default_signal_settings(config), only_missing=True)
     try:
         spec, settings, status = _render_record_controls(config)
     except ValueError as exc:
@@ -1065,9 +957,13 @@ def render_record_tab(config: Mapping[str, Any]) -> None:
             st.warning(message)
         return
     st.markdown(f"**Источник пиков:** {signal_state.peak_source_label}")
+    threshold_text = (
+        "порог отключён"
+        if settings.mode == "no_rejection"
+        else f"порог {explanations.format_threshold(settings.threshold)}"
+    )
     st.caption(
-        f"Активный режим: {explanations.MODE_LABELS.get(settings.mode, settings.mode)}; "
-        f"порог: {explanations.format_threshold(settings.threshold)}."
+        f"Активный режим: {explanations.MODE_LABELS[settings.mode]} · {threshold_text}."
     )
     default_selected: int | None = None
     if control_case and signal_state.control_case == control_case:
@@ -1080,11 +976,7 @@ def render_record_tab(config: Mapping[str, Any]) -> None:
         signal_state,
         key="signal_chart",
         selected_key=state.KEY_SIGNAL_SELECTED_RR,
-        mode=settings.mode,
-        threshold=settings.threshold,
-        accept_threshold=float(params.get("accept_threshold", settings.threshold)),
         reject_threshold=float(params.get("reject_threshold", 0.35)),
-        legacy_threshold=signal_state.legacy_threshold,
         default_selected=default_selected,
         show_original=settings.show_original,
         show_other=settings.show_other,

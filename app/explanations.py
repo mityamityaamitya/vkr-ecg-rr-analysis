@@ -4,7 +4,7 @@
 ``app.signal_mode``: на вход приходят готовые записи ``app.intervals`` и
 параметры порогов, на выходе — короткие русские выводы и численные основания.
 Правила берутся из ядра ``vkr.decision``: ``HARD_REASONS``, ``REVIEW_REASONS``,
-``BORDERLINE_REASON``, ``INSUFFICIENT_CONTEXT`` и ``decide_from_features``.
+``BORDERLINE_REASON``, ``INSUFFICIENT_CONTEXT``.
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ from vkr.decision import (
     HARD_REASONS,
     INSUFFICIENT_CONTEXT,
     REVIEW_REASONS,
-    decide_from_features,
 )
 
 # ---------------------------------------------------------------------------
@@ -605,12 +604,8 @@ def explain_v1(record: IntervalRecord, *, threshold: float) -> V1Explanation:
         right_score = None
         min_score = record.legacy_score
         deciding_side = None
-    decision = decide_from_features(
-        (),
-        min_score,
-        {"accept_threshold": threshold, "reject_threshold": threshold},
-    )
-    label = str(decision.label)
+    # Решение принято в ядре. Здесь только показываем его основания.
+    label = record.label
     reasons: list[str] = []
     for item in pair_reasons:
         if item not in reasons:
@@ -621,16 +616,16 @@ def explain_v1(record: IntervalRecord, *, threshold: float) -> V1Explanation:
                 reasons.append(item)
     grounds: list[str] = []
     if has_pair:
-        grounds.append(
-            f"Левый пик: {format_score(left_score)}; правый пик: "
-            f"{format_score(right_score)}."
-        )
+        left_text, right_text = format_score(left_score), format_score(right_score)
+        if left_text == right_text and deciding_side is not None:
+            left_text, right_text = f"{left_score:.8f}", f"{right_score:.8f}"
+        grounds.append(f"Левый пик: {left_text}; правый пик: {right_text}.")
         if deciding_side is None:
             grounds.append("Оценки краёв равны: худшая сторона не выбирается.")
         else:
             side_text = "левый" if deciding_side == "left" else "правый"
             grounds.append(
-                f"Меньший балл: {format_score(min_score)} ({side_text} пик)."
+                f"Меньший балл: {left_text if deciding_side == 'left' else right_text} ({side_text} пик)."
             )
     else:
         grounds.append(f"Балл: {format_score(min_score)}.")
@@ -1307,6 +1302,8 @@ def _settings_differences(
     differences: list[str] = []
     for key, title in labels.items():
         if key not in settings:
+            continue
+        if key == "threshold" and settings.get("mode") == "no_rejection":
             continue
         actual = settings[key]
         base = expected[key]
