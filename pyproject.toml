@@ -13,6 +13,9 @@ dependencies = [
   "numpy==2.5.5", "scipy==1.18.1", "matplotlib==3.11.2",
 ]
 
+[project.optional-dependencies]
+ui = ["streamlit==1.68.0", "plotly==7.2.0"]
+
 [dependency-groups]
 dev = ["pytest==9.0.2", "ruff==0.15.2", "mypy==1.19.1"]
 

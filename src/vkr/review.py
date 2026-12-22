@@ -8,9 +8,12 @@ patient/record/segment/координат; соответствие window_id ->
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import hashlib
 import json
+import os
+import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +25,12 @@ from . import data as data_mod
 from .evaluation import match
 from .sampling import load_catalog
 
+try:
+    import fcntl
+except ImportError:  # Windows и другие ОС без fcntl
+    fcntl = None  # type: ignore[assignment]
+
+ROOT = Path(__file__).resolve().parents[2]
 ACTIONS = ("accept", "correct", "reject", "unreadable")
 LABEL_COLUMNS = [
     "window_id",
@@ -33,6 +42,24 @@ LABEL_COLUMNS = [
     "action",
     "notes",
 ]
+OPTIONAL_LABEL_COLUMNS = ["fs", "label_version", "status"]
+SESSION_LABEL_COLUMNS = [*LABEL_COLUMNS, *OPTIONAL_LABEL_COLUMNS]
+LABEL_VERSION = "review-session-1"
+STATUS_UNFINISHED = "unfinished"
+STATUS_COMPLETED_NO_PEAKS = "completed_no_peaks"
+STATUS_UNREADABLE = "unreadable"
+STATUS_COMPLETED = "completed"
+STATUSES = (
+    STATUS_UNFINISHED,
+    STATUS_COMPLETED_NO_PEAKS,
+    STATUS_UNREADABLE,
+    STATUS_COMPLETED,
+)
+FINISHED_STATUSES = (
+    STATUS_COMPLETED_NO_PEAKS,
+    STATUS_UNREADABLE,
+    STATUS_COMPLETED,
+)
 KEY_COLUMNS = [
     "window_id",
     "patient",
@@ -74,6 +101,36 @@ ANON_COLUMNS = [
     *[f"ppg_{key}" for key in QUALITY_FIELDS],
 ]
 STRATA = ("split", "category", "third")
+DECISIONS = ("accept", "review", "reject")
+GAP_DECISION = "gap"
+DECISION_TOKENS = (*DECISIONS, GAP_DECISION)
+PROPOSAL_COLUMNS = [
+    "window_id",
+    "method",
+    "peaks",
+    "accepted",
+    "decisions",
+    "accepted_pairs",
+    "has_decisions",
+]
+COUNT_KEYS = (
+    "tp",
+    "fp",
+    "fn",
+    "proposed",
+    "accepted",
+    "review",
+    "rejected",
+    "gaps",
+    "reference_gaps",
+    "matched",
+    "reference",
+    "absolute_ms",
+    "bad",
+    "unmatched_accepted",
+    "detector_matched",
+    "detector_bad",
+)
 
 
 @dataclass(frozen=True)
@@ -87,6 +144,18 @@ class Label:
     corrected: bool
     action: str
     notes: str = ""
+    fs: int | None = None
+    label_version: str = ""
+    status: str = ""
+
+
+def _rel_path(path: Path | str, root: Path = ROOT) -> str:
+    """Относительный путь от корня code для манифестов и отчётов."""
+    resolved = Path(path).resolve()
+    try:
+        return str(resolved.relative_to(root.resolve()))
+    except ValueError:
+        return os.path.relpath(resolved, root.resolve())
 
 
 def _seed_int(seed: int, *parts: Any) -> int:
@@ -99,13 +168,74 @@ def _read_csv(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(stream))
 
 
-def _write_csv(path: Path, rows: Iterable[Mapping[str, Any]], fields: Sequence[str]):
+def sha256_file(path: Path | str) -> str:
+    """SHA-256 содержимого файла."""
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _atomic_write(
+    path: Path, write: Callable[[Any], None], *, newline: str | None = None
+) -> None:
+    """Атомарная запись: временный файл в том же каталоге + fsync + os.replace.
+
+    При ошибке временный файл удаляется, целевой файл не изменяется.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="") as stream:
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as stream:
+            write(stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
+def _write_csv(path: Path, rows: Iterable[Mapping[str, Any]], fields: Sequence[str]):
+    def write(stream: Any) -> None:
         writer = csv.DictWriter(stream, fieldnames=list(fields), extrasaction="ignore")
         writer.writeheader()
         for row in rows:
             writer.writerow(row)
+
+    _atomic_write(path, write, newline="")
+
+
+def write_text_atomic(path: Path | str, text: str) -> None:
+    """Атомарно записывает текст в файл (временный файл + fsync + os.replace)."""
+    target = Path(path)
+
+    def write(stream: Any) -> None:
+        stream.write(text)
+
+    _atomic_write(target, write)
+
+
+@contextlib.contextmanager
+def file_lock(path: Path | str):
+    """Исключительная блокировка на отдельном lock-файле рядом с целевым.
+
+    На системах без ``fcntl`` (например, Windows) блокировка не применяется —
+    атомарная запись остаётся защитой от повреждённых файлов.
+    """
+    if fcntl is None:
+        yield
+        return
+    target = Path(path)
+    lock_path = target.with_name(f"{target.name}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+") as stream:
+        fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
 def select_windows(
@@ -289,12 +419,14 @@ def build_review_set(
         "labels_available": False,
         "status": "ожидает ручной разметки",
         "paths": {
-            "windows": str(out_dir / "windows.csv"),
-            "key": str(out_dir / "key.csv"),
-            "signals": str(signals_path) if read_signal else None,
-            "labels_template": str(out_dir / "labels_template.csv"),
-            "labels_reviewer2_template": str(out_dir / "labels_reviewer2_template.csv"),
-            "summary": str(out_dir / "summary.json"),
+            "windows": _rel_path(out_dir / "windows.csv"),
+            "key": _rel_path(out_dir / "key.csv"),
+            "signals": _rel_path(signals_path) if read_signal else None,
+            "labels_template": _rel_path(out_dir / "labels_template.csv"),
+            "labels_reviewer2_template": _rel_path(
+                out_dir / "labels_reviewer2_template.csv"
+            ),
+            "summary": _rel_path(out_dir / "summary.json"),
         },
     }
     (out_dir / "summary.json").write_text(
@@ -428,16 +560,25 @@ def load_labels(
     allow_empty: bool = False,
 ) -> dict[str, Label]:
     """Загружает и проверяет CSV разметки. Пустые строки шаблона пропускаются
-    только при allow_empty=True."""
+    только при allow_empty=True.
+
+    Старый формат без колонок fs/label_version/status читается как раньше.
+    Новый формат сессии хранит эти поля; строка со status=unfinished
+    считается черновиком и может иметь пустой action.
+    """
     path = Path(path)
     with path.open(newline="") as stream:
         reader = csv.DictReader(stream)
         if reader.fieldnames is None:
             raise ValueError("пустой файл разметки")
-        missing = [name for name in LABEL_COLUMNS if name not in reader.fieldnames]
+        fieldnames = list(reader.fieldnames)
+        missing = [name for name in LABEL_COLUMNS if name not in fieldnames]
         if missing:
             raise ValueError(f"в разметке нет колонок: {', '.join(missing)}")
         rows = list(reader)
+    has_fs = "fs" in fieldnames
+    has_version = "label_version" in fieldnames
+    has_status = "status" in fieldnames
     labels: dict[str, Label] = {}
     for line_no, row in enumerate(rows, start=2):
         window_id = str(row.get("window_id", "")).strip()
@@ -445,6 +586,11 @@ def load_labels(
             raise ValueError(f"строка {line_no}: пустой window_id")
         if window_id in labels:
             raise ValueError(f"строка {line_no}: повтор window_id {window_id}")
+        status = str(row.get("status", "")).strip().lower() if has_status else ""
+        if status and status not in STATUSES:
+            raise ValueError(
+                f"строка {line_no}: status должен быть одним из {', '.join(STATUSES)}"
+            )
         filled = any(
             str(row.get(name, "")).strip()
             for name in (
@@ -454,6 +600,7 @@ def load_labels(
                 "unreadable_end",
                 "action",
                 "notes",
+                "status",
             )
         )
         if not filled:
@@ -467,8 +614,34 @@ def load_labels(
         reviewer = str(row.get("reviewer", "")).strip()
         if not reviewer:
             raise ValueError(f"строка {line_no}: не указан reviewer")
+        fs: int | None = None
+        if has_fs:
+            fs_text = str(row.get("fs", "")).strip()
+            if fs_text:
+                try:
+                    fs = int(fs_text)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"строка {line_no} ({window_id}): fs должен быть целым"
+                    ) from exc
+                if fs <= 0:
+                    raise ValueError(
+                        f"строка {line_no} ({window_id}): fs должен быть > 0"
+                    )
+                if windows is not None and fs != int(windows[window_id]["fs"]):
+                    raise ValueError(
+                        f"строка {line_no} ({window_id}): fs {fs} не совпадает "
+                        f"с окном {int(windows[window_id]['fs'])}"
+                    )
+        label_version = str(row.get("label_version", "")).strip() if has_version else ""
         action = str(row.get("action", "")).strip().lower()
-        if action not in ACTIONS:
+        if status == STATUS_UNFINISHED:
+            if action and action not in ACTIONS:
+                raise ValueError(
+                    f"строка {line_no}: action должен быть одним из "
+                    f"{', '.join(ACTIONS)}"
+                )
+        elif action not in ACTIONS:
             raise ValueError(
                 f"строка {line_no}: action должен быть одним из {', '.join(ACTIONS)}"
             )
@@ -483,6 +656,22 @@ def load_labels(
         if action == "unreadable" and not unreadable:
             raise ValueError(
                 f"строка {line_no} ({window_id}): action=unreadable без границ участка"
+            )
+        if status == STATUS_UNREADABLE and not unreadable:
+            raise ValueError(
+                f"строка {line_no} ({window_id}): status=unreadable без границ участка"
+            )
+        if status == STATUS_COMPLETED and not peaks:
+            raise ValueError(
+                f"строка {line_no} ({window_id}): status=completed без пиков"
+            )
+        if status == STATUS_COMPLETED_NO_PEAKS and peaks:
+            raise ValueError(
+                f"строка {line_no} ({window_id}): status=completed_no_peaks с пиками"
+            )
+        if status == STATUS_UNREADABLE and peaks:
+            raise ValueError(
+                f"строка {line_no} ({window_id}): status=unreadable с пиками"
             )
         if windows is not None:
             n_samples = _window_samples(windows[window_id])
@@ -512,6 +701,9 @@ def load_labels(
             corrected=corrected,
             action=action,
             notes=str(row.get("notes", "")).strip(),
+            fs=fs,
+            label_version=label_version,
+            status=status,
         )
     return labels
 
@@ -527,28 +719,75 @@ def label_to_row(label: Label) -> dict[str, Any]:
         "corrected": "true" if label.corrected else "false",
         "action": label.action,
         "notes": label.notes,
+        "fs": "" if label.fs is None else label.fs,
+        "label_version": label.label_version,
+        "status": label.status,
     }
 
 
-def write_labels(path: Path | str, labels: Mapping[str, Label]) -> None:
+def write_labels(
+    path: Path | str,
+    labels: Mapping[str, Label],
+    *,
+    extended: bool | None = None,
+) -> None:
+    """Пишет CSV разметки. Старые метки без fs/версии/статуса сохраняются
+    в прежнем формате; метки сессии — с опциональными колонками."""
+    if extended is None:
+        extended = any(
+            label.fs is not None or label.label_version or label.status
+            for label in labels.values()
+        )
+    fields = SESSION_LABEL_COLUMNS if extended else LABEL_COLUMNS
     rows = [label_to_row(labels[wid]) for wid in sorted(labels)]
-    _write_csv(Path(path), rows, LABEL_COLUMNS)
+    _write_csv(Path(path), rows, fields)
 
 
 def _as_label(value: Label | Mapping[str, Any]) -> Label:
     if isinstance(value, Label):
         return value
+    fs_raw = value.get("fs")
+    fs: int | None = None
+    if fs_raw is not None and str(fs_raw).strip() != "":
+        try:
+            fs = int(str(fs_raw).strip())
+        except ValueError as exc:
+            raise ValueError(f"fs должен быть целым: {fs_raw!r}") from exc
+    corrected_raw = value.get("corrected", False)
+    if isinstance(corrected_raw, bool):
+        corrected = corrected_raw
+    elif corrected_raw is None:
+        corrected = False
+    else:
+        corrected = _parse_bool(corrected_raw)
+    unreadable_raw = value.get("unreadable", ())
+    if isinstance(unreadable_raw, str):
+        unreadable: tuple[tuple[int, int], ...] = ()
+    else:
+        unreadable = tuple((int(start), int(end)) for start, end in unreadable_raw)
     return Label(
         window_id=str(value["window_id"]),
         reviewer=str(value.get("reviewer", "")),
-        peaks=tuple(int(p) for p in value.get("peaks", ())),
-        unreadable=tuple(
-            (int(start), int(end)) for start, end in value.get("unreadable", ())
-        ),
-        corrected=bool(value.get("corrected", False)),
-        action=str(value.get("action", "")),
+        peaks=_coerce_peaks(value.get("peaks", ())),
+        unreadable=unreadable,
+        corrected=corrected,
+        action=str(value.get("action", "")).strip().lower(),
         notes=str(value.get("notes", "")),
+        fs=fs,
+        label_version=str(value.get("label_version", "")),
+        status=str(value.get("status", "")).strip().lower(),
     )
+
+
+def normalized_status(label: Label) -> str:
+    """Статус окна с нормализацией старого CSV без колонки status."""
+    if label.status:
+        return label.status
+    if label.action == "unreadable":
+        return STATUS_UNREADABLE
+    if label.peaks:
+        return STATUS_COMPLETED
+    return STATUS_COMPLETED_NO_PEAKS
 
 
 def resolve_discrepancies(
@@ -581,6 +820,14 @@ def resolve_discrepancies(
                 reasons.append("peaks")
             if a.corrected != b.corrected:
                 reasons.append("corrected")
+            status_a = normalized_status(a)
+            status_b = normalized_status(b)
+            if status_a == STATUS_UNFINISHED or status_b == STATUS_UNFINISHED:
+                reasons.append("unfinished")
+            elif status_a != status_b:
+                reasons.append("status")
+            if a.fs is not None and b.fs is not None and a.fs != b.fs:
+                reasons.append("fs")
         if reasons:
             disputed.append(
                 {
@@ -640,10 +887,258 @@ def load_signals(path: Path | str) -> dict[str, dict[str, np.ndarray]]:
     return signals
 
 
+def _validate_peaks(values: Iterable[int]) -> tuple[int, ...]:
+    peaks = tuple(int(p) for p in values)
+    if any(p < 0 for p in peaks):
+        raise ValueError("отсчёты пиков не могут быть отрицательными")
+    if any(b <= a for a, b in zip(peaks, peaks[1:])):
+        raise ValueError("пики должны быть строго возрастающими без дубликатов")
+    return peaks
+
+
+def _coerce_peaks(value: Any) -> tuple[int, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return parse_peaks(value)
+    return _validate_peaks(value)
+
+
+def _validate_decisions_tokens(tokens: Sequence[str], n_pairs: int) -> tuple[str, ...]:
+    values = tuple(str(token).strip().lower() for token in tokens)
+    if len(values) != n_pairs:
+        raise ValueError(
+            f"число решений {len(values)} не совпадает с числом пар "
+            f"соседних пиков {n_pairs}"
+        )
+    for value in values:
+        if value not in DECISION_TOKENS:
+            raise ValueError(
+                f"решение должно быть одним из {', '.join(DECISION_TOKENS)}: {value!r}"
+            )
+    return values
+
+
+def _parse_decisions(text: str, n_pairs: int) -> tuple[str, ...]:
+    tokens = [part for part in text.replace(",", " ").replace(";", " ").split() if part]
+    return _validate_decisions_tokens(tokens, n_pairs)
+
+
+def _coerce_decisions(value: Any, n_pairs: int) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return _parse_decisions(value, n_pairs)
+    return _validate_decisions_tokens(list(value), n_pairs)
+
+
+def _validate_accepted(peaks: Sequence[int], accepted: Sequence[int]) -> None:
+    peak_set = set(int(p) for p in peaks)
+    for peak in accepted:
+        if int(peak) not in peak_set:
+            raise ValueError(f"принятый пик {peak} отсутствует в peaks")
+
+
+def accepted_peaks_from_decisions(
+    peaks: Sequence[int], decisions: Sequence[str]
+) -> tuple[int, ...]:
+    """Пики, входящие в принятые пары соседних пиков."""
+    peak_values = _validate_peaks(peaks)
+    decision_values = _validate_decisions_tokens(
+        decisions, max(0, len(peak_values) - 1)
+    )
+    accepted: set[int] = set()
+    for (a, b), decision in zip(zip(peak_values, peak_values[1:]), decision_values):
+        if decision == "accept":
+            accepted.add(a)
+            accepted.add(b)
+    return tuple(p for p in peak_values if p in accepted)
+
+
+def decisions_from_accepted(
+    peaks: Sequence[int], accepted: Sequence[int]
+) -> tuple[str, ...]:
+    """Восстанавливает решения по парам из старого списка принятых пиков."""
+    peak_values = _validate_peaks(peaks)
+    accepted_values = _validate_peaks(accepted)
+    _validate_accepted(peak_values, accepted_values)
+    accepted_set = set(accepted_values)
+    return tuple(
+        "accept" if a in accepted_set and b in accepted_set else "reject"
+        for a, b in zip(peak_values, peak_values[1:])
+    )
+
+
+def _unique_decisions_from_accepted(
+    peaks: Sequence[int], accepted: Sequence[int]
+) -> tuple[str, ...] | None:
+    """Единственный набор решений по парам для старого списка принятых пиков.
+
+    Возвращает ``None``, если список концов принятых пар допускает несколько
+    наборов решений (например, ``50 130 210 290`` — это и ``accept reject
+    accept``, и ``accept accept accept``) или не восстанавливается вовсе.
+    """
+    peak_values = _validate_peaks(peaks)
+    accepted_values = _validate_peaks(accepted)
+    _validate_accepted(peak_values, accepted_values)
+    n_peaks = len(peak_values)
+    if n_peaks <= 1:
+        return () if not accepted_values else None
+    accepted_set = set(accepted_values)
+    required = [peak in accepted_set for peak in peak_values]
+    # dp[prev_selected] = (число решений, путь), число решений ограничено 2.
+    dp: dict[int, tuple[int, tuple[bool, ...]]] = {0: (1, ())}
+    for index in range(n_peaks):
+        next_dp: dict[int, tuple[int, tuple[bool, ...]]] = {}
+        choices = (0, 1) if index < n_peaks - 1 else (0,)
+        for prev_selected, (count, path) in dp.items():
+            for next_selected in choices:
+                covered = bool(prev_selected or next_selected)
+                if covered != required[index]:
+                    continue
+                new_path = (
+                    path + (bool(next_selected),) if index < n_peaks - 1 else path
+                )
+                old_count = next_dp.get(next_selected, (0, ()))[0]
+                new_count = min(2, old_count + count)
+                if new_count == 1:
+                    next_dp[next_selected] = (1, new_path)
+                else:
+                    next_dp[next_selected] = (2, ())
+        dp = next_dp
+        if not dp:
+            return None
+    count, path = dp.get(0, (0, ()))
+    if count != 1:
+        return None
+    return tuple("accept" if selected else "reject" for selected in path)
+
+
+def parse_accepted_pairs(
+    text: str | None, peaks: Sequence[int]
+) -> tuple[tuple[int, int], ...]:
+    """Разбирает принятые пары соседних пиков вида ``50-130;210-290``."""
+    peak_values = _validate_peaks(peaks)
+    valid_pairs = set(zip(peak_values, peak_values[1:]))
+    if text is None or not str(text).strip():
+        return ()
+    pairs: list[tuple[int, int]] = []
+    for token in str(text).replace(",", ";").split(";"):
+        token = token.strip()
+        if not token:
+            continue
+        if "-" not in token:
+            raise ValueError(f"пара должна иметь вид a-b: {token!r}")
+        left, right = token.split("-", 1)
+        try:
+            pair = (int(left), int(right))
+        except ValueError as exc:
+            raise ValueError(f"пара должна состоять из целых: {token!r}") from exc
+        if pair not in valid_pairs:
+            raise ValueError(f"пара {pair} не является соседними пиками")
+        pairs.append(pair)
+    if len(set(pairs)) != len(pairs):
+        raise ValueError("принятые пары повторяются")
+    return tuple(pairs)
+
+
+def format_accepted_pairs(peaks: Sequence[int], decisions: Sequence[str]) -> str:
+    peak_values = _validate_peaks(peaks)
+    decision_values = _validate_decisions_tokens(
+        decisions, max(0, len(peak_values) - 1)
+    )
+    return ";".join(
+        f"{a}-{b}"
+        for (a, b), decision in zip(zip(peak_values, peak_values[1:]), decision_values)
+        if decision == "accept"
+    )
+
+
+def _normalize_proposal(
+    proposal: Mapping[str, Any] | Sequence[int],
+) -> tuple[tuple[int, ...], tuple[int, ...], tuple[str, ...] | None, bool]:
+    if isinstance(proposal, Mapping):
+        peaks = _coerce_peaks(proposal.get("peaks", ()))
+        has_flag = proposal.get("has_decisions")
+        decisions_raw = proposal.get("decisions")
+        accepted_raw = proposal.get("accepted")
+        accepted_pairs_raw = proposal.get("accepted_pairs")
+        if has_flag is False:
+            return peaks, (), None, False
+        if decisions_raw is not None:
+            decisions = _coerce_decisions(decisions_raw, max(0, len(peaks) - 1))
+            expected_accepted = accepted_peaks_from_decisions(peaks, decisions)
+            if accepted_raw is not None:
+                accepted_given = _coerce_peaks(accepted_raw)
+                _validate_accepted(peaks, accepted_given)
+                if accepted_given != expected_accepted:
+                    raise ValueError("accepted не совпадает с decisions")
+            if accepted_pairs_raw is not None:
+                pairs = parse_accepted_pairs(accepted_pairs_raw, peaks)
+                expected_pairs = tuple(
+                    (a, b)
+                    for (a, b), decision in zip(zip(peaks, peaks[1:]), decisions)
+                    if decision == "accept"
+                )
+                if pairs != expected_pairs:
+                    raise ValueError("accepted_pairs не совпадает с decisions")
+            return peaks, expected_accepted, decisions, True
+        if accepted_pairs_raw is not None:
+            pairs = parse_accepted_pairs(accepted_pairs_raw, peaks)
+            pair_set = set(pairs)
+            decisions = tuple(
+                "accept" if (a, b) in pair_set else "reject"
+                for a, b in zip(peaks, peaks[1:])
+            )
+            expected_accepted = accepted_peaks_from_decisions(peaks, decisions)
+            if accepted_raw is not None:
+                accepted_given = _coerce_peaks(accepted_raw)
+                _validate_accepted(peaks, accepted_given)
+                if accepted_given != expected_accepted:
+                    raise ValueError("accepted не совпадает с accepted_pairs")
+            return peaks, expected_accepted, decisions, True
+        if accepted_raw is not None:
+            accepted_given = _coerce_peaks(accepted_raw)
+            _validate_accepted(peaks, accepted_given)
+            decisions = decisions_from_accepted(peaks, accepted_given)
+            accepted = accepted_peaks_from_decisions(peaks, decisions)
+            if accepted != accepted_given:
+                # Старый формат неоднозначен: список пиков не восстанавливает
+                # пары (например, 50 210 или 50 130 290). Не выдаём его за
+                # результат фильтрации.
+                return peaks, (), None, False
+            return peaks, accepted, decisions, True
+        if has_flag is True:
+            if len(peaks) <= 1:
+                return peaks, (), (), True
+            raise ValueError("нет решений фильтра для пар соседних пиков")
+        return peaks, (), None, False
+    peaks = _coerce_peaks(proposal)
+    return peaks, (), None, False
+
+
 def load_proposals(path: Path | str) -> dict[str, dict[str, dict[str, Any]]]:
-    """CSV предложений: window_id, method, peaks, опционально accepted."""
+    """CSV предложений: window_id, method, peaks, accepted, decisions, accepted_pairs.
+
+    ``decisions`` — явные решения по парам соседних пиков (accept/review/reject/gap).
+    ``accepted_pairs`` — необязательный список принятых пар ``a-b;c-d``.
+    Старый формат без ``decisions`` читается по ``accepted`` (списку пиков),
+    но только если список однозначно восстанавливает пары; иначе файл
+    считается неоднозначным и решений фильтра нет. Пустой ``accepted`` без
+    ``decisions`` означает отсутствие решений фильтра, а не то, что приняты
+    все пики. Пустая колонка ``accepted_pairs`` в новом формате — явный ноль
+    принятых пар (если строка не помечена ``has_decisions=false``).
+    """
+    path = Path(path)
+    with path.open(newline="") as stream:
+        reader = csv.DictReader(stream)
+        fieldnames = reader.fieldnames or []
+        rows = list(reader)
+    if not rows:
+        raise ValueError("пустой файл предложений: нет методов")
+    has_decisions_column = "decisions" in fieldnames
+    has_accepted_pairs_column = "accepted_pairs" in fieldnames
+    has_has_decisions_column = "has_decisions" in fieldnames
     proposals: dict[str, dict[str, dict[str, Any]]] = {}
-    for line_no, row in enumerate(_read_csv(Path(path)), start=2):
+    for line_no, row in enumerate(rows, start=2):
         window_id = str(row.get("window_id", "")).strip()
         method = str(row.get("method", "")).strip()
         if not window_id or not method:
@@ -654,19 +1149,102 @@ def load_proposals(path: Path | str) -> dict[str, dict[str, dict[str, Any]]]:
             )
         try:
             peaks = parse_peaks(row.get("peaks"))
-            accepted_raw = row.get("accepted")
-            accepted = (
-                parse_peaks(accepted_raw)
-                if accepted_raw is not None and str(accepted_raw).strip()
-                else peaks
+            accepted_text = str(row.get("accepted") or "").strip()
+            decisions_text = (
+                str(row.get("decisions") or "").strip() if has_decisions_column else ""
+            )
+            accepted_pairs_text = (
+                str(row.get("accepted_pairs") or "").strip()
+                if has_accepted_pairs_column
+                else ""
+            )
+            has_flag_text = (
+                str(row.get("has_decisions") or "").strip()
+                if has_has_decisions_column
+                else ""
+            )
+            proposal_map: dict[str, Any] = {"peaks": peaks}
+            if has_flag_text:
+                proposal_map["has_decisions"] = _parse_bool(has_flag_text)
+            if decisions_text:
+                proposal_map["decisions"] = decisions_text
+            if accepted_pairs_text:
+                proposal_map["accepted_pairs"] = accepted_pairs_text
+            elif (
+                has_accepted_pairs_column
+                and proposal_map.get("has_decisions") is not False
+            ):
+                # Пустая колонка accepted_pairs — явный ноль принятых пар.
+                proposal_map["accepted_pairs"] = ""
+            if accepted_text:
+                old_accepted_only = (
+                    not decisions_text
+                    and not has_accepted_pairs_column
+                    and not has_flag_text
+                )
+                if old_accepted_only:
+                    accepted_given = parse_peaks(accepted_text)
+                    _validate_accepted(peaks, accepted_given)
+                    unique = _unique_decisions_from_accepted(peaks, accepted_given)
+                    if unique is None:
+                        # Старый формат неоднозначен: список концов принятых
+                        # пар не восстанавливает пары. Не выдаём его за
+                        # результат фильтрации.
+                        proposal_map["has_decisions"] = False
+                    else:
+                        proposal_map["decisions"] = " ".join(unique)
+                        proposal_map["accepted"] = accepted_text
+                else:
+                    proposal_map["accepted"] = accepted_text
+            if not any(
+                key in proposal_map
+                for key in ("accepted", "decisions", "accepted_pairs", "has_decisions")
+            ):
+                if has_decisions_column and len(peaks) <= 1:
+                    proposal_map["has_decisions"] = True
+                else:
+                    proposal_map["has_decisions"] = False
+            peaks_out, accepted, decisions, has_decisions = _normalize_proposal(
+                proposal_map
             )
         except ValueError as exc:
             raise ValueError(f"строка {line_no}: {exc}") from exc
         proposals.setdefault(window_id, {})[method] = {
-            "peaks": peaks,
+            "peaks": peaks_out,
             "accepted": accepted,
+            "decisions": decisions,
+            "has_decisions": has_decisions,
         }
     return proposals
+
+
+def proposal_to_row(
+    window_id: str, method: str, proposal: Mapping[str, Any] | Sequence[int]
+) -> dict[str, Any]:
+    peaks, accepted, decisions, has_decisions = _normalize_proposal(proposal)
+    return {
+        "window_id": window_id,
+        "method": method,
+        "peaks": format_peaks(peaks),
+        "accepted": format_peaks(accepted) if has_decisions else "",
+        "decisions": " ".join(decisions) if decisions is not None else "",
+        "accepted_pairs": (
+            format_accepted_pairs(peaks, decisions) if decisions is not None else ""
+        ),
+        "has_decisions": "true" if has_decisions else "false",
+    }
+
+
+def write_proposals(
+    path: Path | str, proposals: Mapping[str, Mapping[str, Any]]
+) -> None:
+    rows: list[dict[str, Any]] = []
+    for window_id in sorted(proposals):
+        for method in sorted(proposals[window_id]):
+            rows.append(
+                proposal_to_row(window_id, method, proposals[window_id][method])
+            )
+    _write_csv(Path(path), rows, PROPOSAL_COLUMNS)
 
 
 def _metric(numerator: int | float | None, denominator: int | float | None) -> dict:
@@ -685,124 +1263,292 @@ def _metric(numerator: int | float | None, denominator: int | float | None) -> d
     }
 
 
-def _readable_pairs(
-    peaks: np.ndarray, unreadable: Sequence[tuple[int, int]]
-) -> list[tuple[int, int]]:
-    pairs: list[tuple[int, int]] = []
-    for a, b in zip(peaks, peaks[1:]):
-        if _in_unreadable(int(a), unreadable) or _in_unreadable(int(b), unreadable):
-            continue
-        if _overlaps_unreadable(int(a), int(b), unreadable):
-            continue
-        pairs.append((int(a), int(b)))
-    return pairs
+def _pair_readable(start: int, end: int, unreadable: Sequence[tuple[int, int]]) -> bool:
+    if _in_unreadable(start, unreadable) or _in_unreadable(end, unreadable):
+        return False
+    return not _overlaps_unreadable(start, end, unreadable)
+
+
+def _sum_counts(counts_list: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    total: dict[str, Any] = {key: 0 for key in COUNT_KEYS}
+    total["absolute_ms"] = 0.0
+    for counts in counts_list:
+        for key in COUNT_KEYS:
+            value = counts.get(key, 0)
+            if key == "absolute_ms":
+                total[key] += float(value)
+            else:
+                total[key] += int(value)
+    return total
+
+
+def _metrics_from_counts(
+    counts: Mapping[str, Any],
+    complete: bool,
+    *,
+    include_peak_metrics: bool = True,
+) -> dict[str, dict[str, Any]]:
+    tp = int(counts.get("tp", 0))
+    fp = int(counts.get("fp", 0))
+    fn = int(counts.get("fn", 0))
+    proposed = int(counts.get("proposed", 0))
+    accepted = int(counts.get("accepted", 0))
+    review = int(counts.get("review", 0))
+    rejected = int(counts.get("rejected", 0))
+    matched = int(counts.get("matched", 0))
+    reference = int(counts.get("reference", 0))
+    absolute_ms = float(counts.get("absolute_ms", 0.0))
+    bad = int(counts.get("bad", 0))
+    detector_matched = int(counts.get("detector_matched", matched))
+    detector_bad = int(counts.get("detector_bad", 0))
+    unmatched = accepted - matched
+    wrong_num = bad + unmatched if complete else None
+    wrong_den = accepted if complete else None
+    retained = _metric(accepted, proposed)
+    correct_before = detector_matched - detector_bad
+    correct_after = matched - bad
+    metrics: dict[str, dict[str, Any]] = {
+        "mae": _metric(absolute_ms, matched),
+        "over50": _metric(bad, matched),
+        "coverage": _metric(matched, reference),
+        "retained": retained,
+        "retained_detector": _metric(matched, detector_matched),
+        "lost_matched": _metric(detector_matched - matched, detector_matched),
+        "lost_correct": _metric(correct_before - correct_after, correct_before),
+        "wrong": _metric(wrong_num, wrong_den),
+        "accepted_share": retained,
+        "review_share": _metric(review, proposed),
+        "reject_share": _metric(rejected, proposed),
+        "unmatched_accepted_share": _metric(unmatched, accepted),
+    }
+    if include_peak_metrics:
+        return {
+            "se": _metric(tp, tp + fn),
+            "ppv": _metric(tp, tp + fp),
+            "f1": _metric(2 * tp, 2 * tp + fp + fn),
+            **metrics,
+        }
+    return metrics
 
 
 def _window_metrics(
     ref: np.ndarray,
     pred: np.ndarray,
-    accepted: np.ndarray,
+    decisions: Sequence[str] | None,
     unreadable: Sequence[tuple[int, int]],
     fs: int,
     tolerance_ms: float,
     complete: bool,
 ) -> dict[str, Any]:
-    ref_readable = np.array(
-        [int(p) for p in ref if not _in_unreadable(int(p), unreadable)], dtype=int
-    )
-    pred_readable = np.array(
-        [int(p) for p in pred if not _in_unreadable(int(p), unreadable)], dtype=int
-    )
-    accepted_readable = np.array(
-        [int(p) for p in accepted if not _in_unreadable(int(p), unreadable)], dtype=int
-    )
+    ref = np.asarray(ref, dtype=int)
+    pred = np.asarray(pred, dtype=int)
+    if decisions is not None:
+        decisions = _validate_decisions_tokens(decisions, max(0, len(pred) - 1))
+    ref_readable_idx = [
+        i for i, p in enumerate(ref) if not _in_unreadable(int(p), unreadable)
+    ]
+    pred_readable_idx = [
+        i for i, p in enumerate(pred) if not _in_unreadable(int(p), unreadable)
+    ]
+    ref_readable = ref[ref_readable_idx]
+    pred_readable = pred[pred_readable_idx]
     tol = tolerance_ms * fs / 1000
-    idx = match(ref_readable, pred_readable, tol)
-    tp = int((idx >= 0).sum())
+    idx_readable = match(ref_readable, pred_readable, tol)
+    tp = int((idx_readable >= 0).sum())
     fp = len(pred_readable) - tp
     fn = len(ref_readable) - tp
-    ref_pairs = _readable_pairs(ref, unreadable)
-    ref_pair_set = set(ref_pairs)
-    pred_pairs = _readable_pairs(pred_readable, unreadable)
-    pred_pair_set = set(pred_pairs)
-    accepted_pairs = _readable_pairs(accepted_readable, unreadable)
-    matched = 0
-    absolute_ms = 0.0
-    bad = 0
-    for j in range(len(pred_readable) - 1):
-        if idx[j] < 0 or idx[j + 1] != idx[j] + 1:
+    pred_to_ref: dict[int, int] = {}
+    for j, orig_i in enumerate(pred_readable_idx):
+        r = int(idx_readable[j])
+        pred_to_ref[orig_i] = ref_readable_idx[r] if r >= 0 else -1
+    ref_pair_indices = {
+        (i, i + 1)
+        for i in range(len(ref) - 1)
+        if _pair_readable(int(ref[i]), int(ref[i + 1]), unreadable)
+    }
+    reference = len(ref_pair_indices)
+    reference_gaps = max(0, len(ref) - 1) - reference
+    proposed = 0
+    gaps = 0
+    detector_matched = 0
+    detector_abs = 0.0
+    detector_bad = 0
+    accepted = 0
+    review = 0
+    rejected = 0
+    filtered_matched = 0
+    filtered_abs = 0.0
+    filtered_bad = 0
+    for i in range(len(pred) - 1):
+        a, b = int(pred[i]), int(pred[i + 1])
+        decision = decisions[i] if decisions is not None else None
+        if decision == GAP_DECISION:
+            gaps += 1
             continue
-        a, b = int(pred_readable[j]), int(pred_readable[j + 1])
-        if (a, b) not in pred_pair_set:
+        if not _pair_readable(a, b, unreadable):
+            gaps += 1
             continue
-        ra, rb = int(ref_readable[idx[j]]), int(ref_readable[idx[j + 1]])
-        if (ra, rb) not in ref_pair_set:
-            continue
-        matched += 1
-        error = abs((b - a) - (rb - ra)) * 1000 / fs
-        absolute_ms += error
-        if error > 50:
-            bad += 1
-    proposed = len(pred_pairs)
-    accepted_count = len(accepted_pairs)
-    reference = len(ref_pairs)
-    counts = {
+        proposed += 1
+        ri = pred_to_ref.get(i, -1)
+        rj = pred_to_ref.get(i + 1, -1)
+        matched_pair = ri >= 0 and rj == ri + 1 and (ri, rj) in ref_pair_indices
+        error = 0.0
+        if matched_pair:
+            error = abs((b - a) - (int(ref[rj]) - int(ref[ri]))) * 1000 / fs
+            detector_matched += 1
+            detector_abs += error
+            if error > 50:
+                detector_bad += 1
+        if decisions is not None:
+            if decision == "accept":
+                accepted += 1
+                if matched_pair:
+                    filtered_matched += 1
+                    filtered_abs += error
+                    if error > 50:
+                        filtered_bad += 1
+            elif decision == "review":
+                review += 1
+            else:
+                rejected += 1
+    detector_counts = {
         "tp": tp,
         "fp": fp,
         "fn": fn,
         "proposed": proposed,
-        "accepted": accepted_count,
-        "matched": matched,
+        "accepted": proposed,
+        "review": 0,
+        "rejected": 0,
+        "gaps": gaps,
+        "reference_gaps": reference_gaps,
+        "matched": detector_matched,
         "reference": reference,
-        "absolute_ms": absolute_ms,
-        "bad": bad,
+        "absolute_ms": detector_abs,
+        "bad": detector_bad,
+        "unmatched_accepted": proposed - detector_matched,
+        "detector_matched": detector_matched,
+        "detector_bad": detector_bad,
     }
-    wrong_num = bad + accepted_count - matched if complete else None
-    wrong_den = accepted_count if complete else None
-    metrics = {
-        "se": _metric(tp, len(ref_readable)),
-        "ppv": _metric(tp, len(pred_readable)),
-        "f1": _metric(2 * tp, len(pred_readable) + len(ref_readable)),
-        "mae": _metric(absolute_ms, matched),
-        "over50": _metric(bad, matched),
-        "coverage": _metric(matched, reference),
-        "retained": _metric(accepted_count, proposed),
-        "wrong": _metric(wrong_num, wrong_den),
+    detector = {
+        "counts": detector_counts,
+        "metrics": _metrics_from_counts(detector_counts, complete),
     }
-    return {"counts": counts, "metrics": metrics}
+    if decisions is None:
+        filtered: dict[str, Any] = {
+            "has_decisions": False,
+            "status": "нет решений фильтра",
+            "peak_metrics_source": "detector",
+            "counts": {},
+            "metrics": {},
+        }
+    else:
+        filtered_counts = {
+            "tp": tp,
+            "fp": fp,
+            "fn": fn,
+            "proposed": proposed,
+            "accepted": accepted,
+            "review": review,
+            "rejected": rejected,
+            "gaps": gaps,
+            "reference_gaps": reference_gaps,
+            "matched": filtered_matched,
+            "reference": reference,
+            "absolute_ms": filtered_abs,
+            "bad": filtered_bad,
+            "unmatched_accepted": accepted - filtered_matched,
+            "detector_matched": detector_matched,
+            "detector_bad": detector_bad,
+        }
+        filtered = {
+            "has_decisions": True,
+            "status": "ok",
+            "peak_metrics_source": "detector",
+            "counts": filtered_counts,
+            "metrics": _metrics_from_counts(
+                filtered_counts, complete, include_peak_metrics=False
+            ),
+        }
+    return {"detector": detector, "filtered": filtered}
 
 
 def _aggregate_window_metrics(
     per_window: Sequence[dict[str, Any]], complete: bool
 ) -> dict[str, Any]:
     if not per_window:
-        return {"counts": {}, "metrics": {}}
-    counts = {
-        name: sum(window["counts"][name] for window in per_window)
-        for name in per_window[0]["counts"]
+        return {
+            "detector": {"counts": {}, "metrics": {}},
+            "filtered": {
+                "has_decisions": False,
+                "status": "нет оценки",
+                "peak_metrics_source": "detector",
+                "counts": {},
+                "metrics": {},
+                "windows_with_decisions": 0,
+                "windows_without_decisions": 0,
+            },
+        }
+    detector_counts = _sum_counts(
+        [window["detector"]["counts"] for window in per_window]
+    )
+    detector = {
+        "counts": detector_counts,
+        "metrics": _metrics_from_counts(detector_counts, complete),
     }
-    tp = counts["tp"]
-    fp = counts["fp"]
-    fn = counts["fn"]
-    accepted = counts["accepted"]
-    matched = counts["matched"]
-    reference = counts["reference"]
-    proposed = counts["proposed"]
-    absolute_ms = counts["absolute_ms"]
-    bad = counts["bad"]
-    wrong_num = bad + accepted - matched if complete else None
-    wrong_den = accepted if complete else None
-    metrics = {
-        "se": _metric(tp, tp + fn),
-        "ppv": _metric(tp, tp + fp),
-        "f1": _metric(2 * tp, 2 * tp + fp + fn),
-        "mae": _metric(absolute_ms, matched),
-        "over50": _metric(bad, matched),
-        "coverage": _metric(matched, reference),
-        "retained": _metric(accepted, proposed),
-        "wrong": _metric(wrong_num, wrong_den),
+    with_decisions = [
+        window for window in per_window if window["filtered"]["has_decisions"]
+    ]
+    without_decisions = len(per_window) - len(with_decisions)
+    if not with_decisions:
+        filtered: dict[str, Any] = {
+            "has_decisions": False,
+            "status": "нет решений фильтра",
+            "peak_metrics_source": "detector",
+            "counts": {},
+            "metrics": {},
+            "windows_with_decisions": 0,
+            "windows_without_decisions": without_decisions,
+        }
+    else:
+        filtered_counts = _sum_counts(
+            [window["filtered"]["counts"] for window in with_decisions]
+        )
+        filtered = {
+            "has_decisions": True,
+            "status": "частичный агрегат" if without_decisions else "ok",
+            "peak_metrics_source": "detector",
+            "counts": filtered_counts,
+            "metrics": _metrics_from_counts(
+                filtered_counts, complete, include_peak_metrics=False
+            ),
+            "windows_with_decisions": len(with_decisions),
+            "windows_without_decisions": without_decisions,
+        }
+    return {"detector": detector, "filtered": filtered}
+
+
+def label_coverage(
+    labels: Mapping[str, Label | Mapping[str, Any]],
+    windows: Mapping[str, Mapping[str, Any]],
+    *,
+    disputed_windows: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Сводка полноты разметки: завершённые, незавершённые, недостающие окна."""
+    parsed = {wid: _as_label(value) for wid, value in labels.items()}
+    for window_id, label in parsed.items():
+        if label.status and label.status not in STATUSES:
+            raise ValueError(f"окно {window_id}: недопустимый status {label.status!r}")
+    unfinished = sorted(
+        wid for wid, label in parsed.items() if label.status == STATUS_UNFINISHED
+    )
+    finished = {wid: label for wid, label in parsed.items() if wid not in unfinished}
+    missing = sorted(set(windows) - set(parsed))
+    return {
+        "finished": finished,
+        "missing_windows": missing,
+        "unfinished_windows": unfinished,
+        "disputed_windows": sorted(str(wid) for wid in disputed_windows),
     }
-    return {"counts": counts, "metrics": metrics}
 
 
 def evaluate_review(
@@ -818,18 +1564,44 @@ def evaluate_review(
 ) -> dict[str, Any]:
     """Сопоставляет метки с предложениями методов и считает метрики.
 
-    Без меток возвращает labels_available=False и статус «нет оценки».
-    proposals: window_id -> method -> peaks или {"peaks": ..., "accepted": ...}.
-    Если proposals не заданы, пики считаются доступными детекторами.
+    Оцениваются только завершённые окна; незавершённые и недостающие окна
+    перечисляются в ``unfinished_windows`` и ``missing_windows``. Если
+    завершённых окон нет, возвращается labels_available=False и статус
+    «ожидается разметка». proposals: window_id -> method -> peaks или словарь
+    с полями peaks, accepted/decisions/accepted_pairs и has_decisions. Решения
+    по парам соседних пиков (accept/review/reject/gap) имеют приоритет над
+    списком accepted. Если решений фильтра нет, блок filtered не подменяется
+    всеми пиками.
     """
     if not labels:
         return {
             "labels_available": False,
-            "status": "нет оценки",
+            "status": "ожидается разметка",
             "windows": 0,
+            "windows_labeled": 0,
+            "windows_total": len(windows),
+            "missing_windows": sorted(windows),
+            "unfinished_windows": [],
             "methods": {},
         }
-    parsed = {wid: _as_label(value) for wid, value in labels.items()}
+    coverage = label_coverage(labels, windows)
+    parsed: dict[str, Label] = coverage["finished"]
+    missing = coverage["missing_windows"]
+    unfinished = coverage["unfinished_windows"]
+    if not parsed:
+        return {
+            "labels_available": False,
+            "status": "ожидается разметка",
+            "windows": 0,
+            "windows_labeled": 0,
+            "windows_total": len(windows),
+            "missing_windows": missing,
+            "unfinished_windows": unfinished,
+            "methods": {},
+        }
+    for window_id in parsed:
+        if window_id not in windows:
+            raise ValueError(f"неизвестное окно {window_id}")
     if proposals is None:
         from . import detection
 
@@ -861,10 +1633,13 @@ def evaluate_review(
                 peaks = detection.detect(ecg, fs, method)
                 computed[window_id][method] = {
                     "peaks": tuple(int(p) for p in peaks),
-                    "accepted": tuple(int(p) for p in peaks),
+                    "decisions": None,
+                    "has_decisions": False,
                 }
         proposals = computed
     else:
+        if not proposals:
+            raise ValueError("нет предложений методов")
         if methods is None:
             found: set[str] = set()
             for by_method in proposals.values():
@@ -872,6 +1647,8 @@ def evaluate_review(
             methods = sorted(found)
         else:
             methods = list(methods)
+        if not methods:
+            raise ValueError("нет методов в предложениях")
     result_methods: dict[str, Any] = {}
     for method in methods:
         per_window: list[dict[str, Any]] = []
@@ -883,19 +1660,14 @@ def evaluate_review(
                     f"нет предложений метода {method} для окна {window_id}"
                 )
             proposal = proposals[window_id][method]
-            if isinstance(proposal, Mapping):
-                peaks = np.asarray(proposal.get("peaks", ()), dtype=int)
-                accepted = np.asarray(
-                    proposal.get("accepted", proposal.get("peaks", ())), dtype=int
-                )
-            else:
-                peaks = np.asarray(proposal, dtype=int)
-                accepted = peaks
+            peak_values, _accepted, decisions, _has_decisions = _normalize_proposal(
+                proposal
+            )
             fs = int(windows[window_id]["fs"])
             metrics = _window_metrics(
                 np.asarray(label.peaks, dtype=int),
-                peaks,
-                accepted,
+                np.asarray(peak_values, dtype=int),
+                decisions,
                 label.unreadable,
                 fs,
                 tolerance_ms,
@@ -907,14 +1679,25 @@ def evaluate_review(
                 row["source"] = dict(key[window_id])
             rows.append(row)
         aggregate = _aggregate_window_metrics(per_window, complete)
+        filtered = aggregate["filtered"]
         result_methods[method] = {
-            "counts": aggregate["counts"],
-            "metrics": aggregate["metrics"],
+            "has_decisions": filtered["has_decisions"],
+            "status": filtered["status"],
+            "peak_metrics_source": "detector",
+            "counts": filtered["counts"],
+            "metrics": filtered["metrics"],
+            "detector": aggregate["detector"],
+            "filtered": filtered,
             "per_window": rows,
         }
+    status = "ok" if not missing and not unfinished else "частичная разметка"
     return {
         "labels_available": True,
-        "status": "ok",
+        "status": status,
         "windows": len(parsed),
+        "windows_labeled": len(parsed),
+        "windows_total": len(windows),
+        "missing_windows": missing,
+        "unfinished_windows": unfinished,
         "methods": result_methods,
     }

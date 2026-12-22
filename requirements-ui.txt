@@ -1,0 +1,7 @@
+# UI-зависимости приложения (Streamlit + Plotly).
+# Ставятся отдельно после `uv sync --frozen --offline`: синхронизация удаляет
+# эти пакеты, потому что они вынесены в optional-dependencies и не входят в
+# uv.lock. Транзитивные зависимости (altair, pyarrow, uvicorn и др.) ставятся
+# из PyPI; playwright в зависимости проекта не входит.
+streamlit==1.68.0
+plotly==7.2.0
