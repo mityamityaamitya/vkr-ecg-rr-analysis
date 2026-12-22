@@ -1,6 +1,8 @@
-# Как проверить результаты эксперимента v2
+# Методика v2. Проверка сигнала между пиками
 
-[К отчёту v2](experiment-report-v2.md) · [Передача](v2-handoff.md) · [Компактные агрегаты](results/v2/20261219-v2/report/summary.md) · [Команды и окружение](../README.md)
+> Архив от 19 декабря 2026 года. Порог 0,75 относится к этому прогону. В следующем опыте для NeuroKit2 выбран порог 0,60. [Перейти к текущему отчёту](experiment-report.md).
+
+[Сводные таблицы](results/v2/20261219-v2/report/) · [Команды и окружение](../README.md)
 
 ## Данные, группы и выборка
 
@@ -121,16 +123,16 @@ RR-интервал `i` между соседними предложенными
 - MIMIC `own_clean` измеряет изменение относительно собственных исходных пиков детектора, а не истинную точность. Проверенной ручной разметки нет: набор `review_set` (48 окон) имеет `labels_available=false` и статус «ожидает ручной разметки». Независимая оценка истинной точности не заявляется.
 - Синтетика искусственна и не покрывает все реальные помехи; насыщение на промежуточных уровнях, смена полярности, ступенька и частичный контакт остаются ограничениями.
 - Высокая доля `review` на реальных данных — следствие порога 0,75 и распределения старого балла; `review` не считается выданным RR.
-- PPG не улучшила результат на `own_clean`: большинство ограничений `accept→review` ошибочны; `v2_ecg` рекомендуется, `v2_ppg` по умолчанию не включается. Длинные записи MIMIC не имеют истинной разметки, поэтому там показаны только решения и их изменения.
+- При добавлении PPG большинство дополнительных переводов из `accept` в `review` затронуло пары, считавшиеся верными по относительному критерию `own_clean`. Для следующего опыта выбран `v2_ecg`. Длинные записи MIMIC не имеют истинной разметки, поэтому там показаны только решения и их изменения.
 - Варианты одного окна зависимы; в таблицах есть средние по окнам/записям и суммы по интервалам, но нельзя считать варианты одного окна независимыми наблюдениями.
 
 ## Файлы результатов
 
 - Манифесты: `results/v2/20261219-v2/manifest.json`, `baseline/manifest.json`, `candidate/manifest.json`.
 - Финальные таблицы: `results/v2/20261219-v2/{baseline,candidate}/tables/`.
-- Компактные агрегаты: `docs/results/v2/20261219-v2/report/summary.md`, `summary.json`, `apnea_full.csv`, `apnea_windows.csv`, `apnea_leave_one_out.csv`, `synthetic/summary.md`, `ppg/summary.md`, `ppg/long_summary.md`, `ppg/frozen_params.json`, `ppg/threshold_criterion.json`, `ppg/threshold_grid.csv`, `summary.csv`, `verification.json`.
-- Синтетика: `results/v2/20261219-v2/evaluation/synthetic/`, `results/v2/20261219-v2/report/synthetic/summary.json`, `docs/results/v2/20261219-v2/report/synthetic/summary.md`.
-- Apnea-ECG и MIMIC: `results/v2/20261219-v2/evaluation/{apnea,mimic}/` и копии в `docs/results/v2/20261219-v2/evaluation/{apnea,mimic}/` — пересчитаны при финальном конфиге (`accept_threshold=0.75`; legacy — `threshold=0.65`). `evaluation/mimic` содержит этапы `before/legacy/v2/v2_ecg`; режим `v2_ppg` — в `ppg/summary.md` и `report/summary.md`.
+- Компактные агрегаты: `docs/results/v2/20261219-v2/report/summary.json`, `apnea_full.csv`, `apnea_windows.csv`, `apnea_leave_one_out.csv`, `synthetic/summary.json`, `ppg/summary.json`, `ppg/long_summary.json`, `ppg/frozen_params.json`, `ppg/threshold_criterion.json`, `ppg/threshold_grid.csv`, `summary.csv`, `verification.json`.
+- Синтетика: `results/v2/20261219-v2/evaluation/synthetic/`, `results/v2/20261219-v2/report/synthetic/summary.json`, `docs/results/v2/20261219-v2/report/synthetic/summary.json`.
+- Apnea-ECG и MIMIC: `results/v2/20261219-v2/evaluation/{apnea,mimic}/` и копии в `docs/results/v2/20261219-v2/evaluation/{apnea,mimic}/` — пересчитаны при финальном конфиге (`accept_threshold=0.75`; legacy — `threshold=0.65`). `evaluation/mimic` содержит этапы `before/legacy/v2/v2_ecg`; режим `v2_ppg` — в `ppg/summary.json` и `report/summary.json`.
 - PPG и порог: `results/v2/20261219-v2/ppg/`, `docs/results/v2/20261219-v2/ppg/`.
 - Три случая и репро: `results/v2/20261219-v2/repro/summary.csv`, `docs/results/v2/20261219-v2/report/summary.csv`.
 - Шумовая выборка: `results/v2/20261219-v2/noise/summary.json`, `windows.csv`, `pilot_timing.json`.
