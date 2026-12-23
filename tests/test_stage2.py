@@ -267,73 +267,44 @@ def test_synthetic_dev_test_waves_disjoint_and_noise_with_correct_peaks():
 
 def test_synthetic_grid_errors_formula_and_detector_full():
     run_next = _load_script("run_next.py")
+    base = {
+        "split": "dev",
+        "mode": "v2_ecg",
+        "threshold": 0.65,
+        "count_tp": 10,
+        "count_proposed": 10,
+        "count_issued": 8,
+        "count_matched": 8,
+        "count_reference": 10,
+        "count_review": 1,
+        "count_reject": 1,
+        "count_complete": True,
+    }
     rows = [
-        {
-            "split": "dev",
-            "method": "proposals",
-            "case_type": "peak_corruption",
-            "mode": "v2_ecg",
-            "threshold": 0.65,
-            "count_tp": 10,
-            "count_fp": 0,
-            "count_fn": 0,
-            "count_proposed": 10,
-            "count_issued": 8,
-            "count_matched": 8,
-            "count_reference": 10,
-            "count_absolute_ms": 0.0,
-            "count_bad": 1,
-            "count_unmatched_accepted": 1,
-            "count_review": 1,
-            "count_reject": 1,
-            "count_breaks": 0,
-            "count_complete": True,
-            "accepted_corrupted": 0,
-        },
-        {
-            "split": "dev",
-            "method": "proposals",
-            "case_type": "waveform_known_peaks",
-            "mode": "v2_ecg",
-            "threshold": 0.65,
-            "count_tp": 10,
-            "count_fp": 0,
-            "count_fn": 0,
-            "count_proposed": 10,
-            "count_issued": 8,
-            "count_matched": 8,
-            "count_reference": 10,
-            "count_absolute_ms": 0.0,
-            "count_bad": 0,
-            "count_unmatched_accepted": 0,
-            "count_review": 1,
-            "count_reject": 1,
-            "count_breaks": 0,
-            "count_complete": True,
-            "accepted_corrupted": 3,
-        },
-        {
-            "split": "dev",
-            "method": "neurokit",
-            "case_type": "detector_full",
-            "mode": "v2_ecg",
-            "threshold": 0.65,
-            "count_tp": 10,
-            "count_fp": 0,
-            "count_fn": 0,
-            "count_proposed": 10,
-            "count_issued": 8,
-            "count_matched": 8,
-            "count_reference": 10,
-            "count_absolute_ms": 0.0,
-            "count_bad": 2,
-            "count_unmatched_accepted": 1,
-            "count_review": 1,
-            "count_reject": 1,
-            "count_breaks": 0,
-            "count_complete": True,
-            "accepted_corrupted": 5,
-        },
+        dict(
+            base,
+            method="proposals",
+            case_type="peak_corruption",
+            count_bad=1,
+            count_unmatched_accepted=1,
+            accepted_corrupted=0,
+        ),
+        dict(
+            base,
+            method="proposals",
+            case_type="waveform_known_peaks",
+            count_bad=0,
+            count_unmatched_accepted=0,
+            accepted_corrupted=3,
+        ),
+        dict(
+            base,
+            method="neurokit",
+            case_type="detector_full",
+            count_bad=2,
+            count_unmatched_accepted=1,
+            accepted_corrupted=5,
+        ),
     ]
     grid = run_next._synthetic_grid(rows, "dev")
     proposals = next(r for r in grid if r["method"] == "proposals")
@@ -349,6 +320,156 @@ def test_synthetic_grid_errors_formula_and_detector_full():
     assert detector["errors"] == 3
     assert detector["rr_errors"] == 3
     assert detector["representation"] == "detector_full"
+
+
+def test_synthetic_grid_keeps_nearby_thresholds_separate():
+    runner = _load_script("run_next.py")
+    rows = [
+        {
+            "split": "dev",
+            "method": "neurokit",
+            "case_type": "detector_full",
+            "mode": "v2_ecg",
+            "threshold": threshold,
+            "count_reference": 10,
+            "count_proposed": 10,
+            "count_issued": 8,
+            "count_matched": 8,
+            "count_bad": errors,
+            "accepted_corrupted": 0,
+        }
+        for threshold, errors in [(0.65, 1), (0.6500000001, 2)]
+    ]
+    grid = runner._synthetic_grid(rows, "dev")
+    assert [(row["threshold"], row["errors"]) for row in grid] == [
+        (0.65, 1),
+        (0.6500000001, 2),
+    ]
+
+
+def test_validator_rejects_threshold_outside_grid():
+    validator = _load_script("validate_results.py")
+    row = {
+        "method": "neurokit",
+        "mode": "v2_ecg",
+        "threshold": "0.6500000001",
+        "version": "v2",
+        "rejection_mode": "v2_ecg",
+        "ppg_mode": "off",
+    }
+    with pytest.raises(ValueError, match="вне сетки"):
+        validator._check_mode_meta(row, [0.65], "test")
+    validator._check_mode_meta(row, [0.65, 0.6500000001], "test")
+
+
+def test_threshold_selection_matches_exact_test_row(tmp_path):
+    runner = _load_script("run_next.py")
+    validator = _load_script("validate_results.py")
+    nearby = 0.6500000001
+    config = {**CONFIG, "threshold_grid": sorted([*CONFIG["threshold_grid"], nearby])}
+    config_path = tmp_path / "config.json"
+    runner.write_json(config_path, config)
+    synthetic = tmp_path / "synthetic"
+    synthetic.mkdir()
+    # На dev выигрывает второй порог, на test у него на одну ошибку больше.
+    common = dict(
+        mode="v2_ecg",
+        coverage=0.9,
+        accepted_corrupted_wave=0,
+        mae=1.0,
+        over50=0.0,
+        review_share=0.1,
+        reject_share=0.0,
+    )
+    for split, cases in [
+        ("dev", [(0.65, 1), (nearby, 0)]),
+        ("test", [(0.65, 0), (nearby, 1)]),
+    ]:
+        rows = [
+            dict(
+                common,
+                split=split,
+                method=method,
+                threshold=t,
+                errors=errors,
+                wrong=errors / 9,
+                wrong_num_peak=errors,
+            )
+            for method in ("proposals", "neurokit")
+            for t, errors in cases
+        ]
+        runner.write_csv(synthetic / f"synthetic_{split}_grid.csv", rows)
+    result = runner.run_threshold(config, tmp_path, config_path=config_path)
+    assert result["selected_default"]["threshold"] == nearby
+    assert all(row["test_errors"] == 1 for row in result["variants"])
+    frozen = json.loads((tmp_path / "frozen_params.json").read_text())
+    manifest = {**frozen, "threshold": nearby}
+    validator._validate_next_threshold(tmp_path, config, manifest)
+
+    path = tmp_path / "threshold_selection.json"
+    selection = json.loads(path.read_text())
+    selection["variants"]["0.85"]["by_representation"]["proposals"]["test"][
+        "threshold"
+    ] = 0.65
+    runner.write_json(path, selection)
+    with pytest.raises(ValueError, match="test threshold"):
+        validator._validate_next_threshold(tmp_path, config, manifest)
+
+
+def test_apnea_leave_one_out_and_linked_pair():
+    runner = _load_script("run_next.py")
+    rows = [
+        {
+            "record": record,
+            "method": "neurokit",
+            "mode": "v2_ecg",
+            "threshold": 0.6,
+            "count_issued": issued,
+            "count_matched": issued - 1,
+            "count_bad": bad,
+            "count_reference": 10,
+            "count_proposed": 10,
+            "count_review": 10 - issued,
+            "count_absolute_ms": 1.25,
+        }
+        for record, issued, bad in [("c05", 8, 1), ("c06", 6, 2), ("x02", 5, 0)]
+    ]
+    results = runner._apnea_leave_one_out(rows)
+    assert [(r["excluded"], r["n_records"], r["issued"]) for r in results] == [
+        ("none", 3, 19),
+        ("c05", 2, 11),
+        ("c06", 2, 13),
+        ("x02", 2, 14),
+        ("c05+c06", 1, 5),
+    ]
+    assert results[0]["coverage"] == pytest.approx(16 / 30)
+    assert results[0]["wrong"] == pytest.approx(6 / 19)
+    assert results[-1]["coverage"] == pytest.approx(4 / 10)
+    assert results[-1]["wrong"] == pytest.approx(1 / 5)
+    assert [r["excluded"] for r in runner._apnea_leave_one_out(rows[1:])] == [
+        "none",
+        "c06",
+        "x02",
+    ]
+
+
+def test_x02_reasons_count_only_non_accepted_intervals():
+    runner = _load_script("run_next.py")
+    rows = [
+        {"decision_v2_auto_075": decision, "reasons": reasons}
+        for decision, reasons in [
+            ("accept", "ignored"),
+            ("review", ""),
+            ("review", "low_shape_score"),
+            ("reject", "low_shape_score|internal_candidate"),
+            ("reject", ""),
+        ]
+    ]
+    assert runner._x02_non_accept_reasons(rows) == {
+        "low_shape_score": 2,
+        "internal_candidate": 1,
+        "borderline_score": 1,
+    }
 
 
 def test_threshold_selection_tie_break_and_method_filter():
@@ -1072,22 +1193,38 @@ def test_window_main_rows_order_and_columns():
     assert result.n_intervals > 0
 
 
-def test_window_accumulates_060_and_writes_065_diagnostics():
+@pytest.mark.parametrize(
+    ("extra_threshold", "factor", "expected"),
+    [
+        (None, 0.194, {0.60: 11, 0.65: 9}),
+        (0.604, 0.194, {0.60: 11, 0.604: 9}),
+        (0.654, 0.2105, {0.65: 11, 0.654: 9}),
+        (0.6500000001, 0.2105, {0.65: 11, 0.6500000001: 11}),
+    ],
+)
+def test_window_aggregates_all_thresholds_but_reports_only_main(
+    extra_threshold, factor, expected
+):
     runner = _load_script("run_next.py")
+    grid = list(CONFIG["threshold_grid"])
+    if extra_threshold is not None:
+        grid = sorted([*grid, extra_threshold])
+    config = {**CONFIG, "threshold_grid": grid}
+    validate_config(config)
+    # Ослабление одного пика позволяет различить 0,60 и 0,604 или 0,65 и 0,654.
     fs = 100
     x, truth = make_regular_ecg(fs, 10, 75, seed=3)
     p = int(truth[4])
-    x[p - 12 : p + 12, 0] *= 0.194
+    x[p - 12 : p + 12, 0] *= factor
     y = np.column_stack([x[:, 0], x[:, 0]])
     peaks = {"xqrs": truth, "neurokit": truth}
     clean_peaks = {"xqrs": truth.copy(), "neurokit": truth.copy()}
-    grid = [float(v) for v in CONFIG["threshold_grid"]]
-    params = rejection_params(CONFIG)
+    params = rejection_params(config)
     result = runner._evaluate_window_method(
-        "neurokit", y, peaks, clean_peaks, fs, CONFIG, params, grid, ppg_ok=False
+        "neurokit", y, peaks, clean_peaks, fs, config, params, grid, ppg_ok=False
     )
     direct = assess_intervals_multi(
-        y, truth, fs, CONFIG, [0.60, 0.65], other_peaks=truth, ppg_ok=False
+        y, truth, fs, config, grid, other_peaks=truth, ppg_ok=False
     )
     direct_issued = {
         t: sum(1 for item in items if item.decision.label == "accept")
@@ -1106,7 +1243,7 @@ def test_window_accumulates_060_and_writes_065_diagnostics():
     variant = runner._WindowVariant(
         kind="control", variant="control", target="ecg", level=0.0
     )
-    runner._accumulate_window_method(acc, meta, "r1_s1_0", variant, result, CONFIG)
+    runner._accumulate_window_method(acc, meta, "r1_s1_0", variant, result, config)
     rows = runner._mimic_aggregate_rows(
         acc,
         [
@@ -1131,10 +1268,10 @@ def test_window_accumulates_060_and_writes_065_diagnostics():
         for r in rows
         if r["method"] == "neurokit" and r["mode"] == "v2_ecg"
     }
-    assert 0.60 in issued
-    assert issued[0.60] == direct_issued[0.60]
-    assert issued[0.65] == direct_issued[0.65]
-    main_rows = runner._window_main_rows(meta, "r1_s1_0", fs, variant, result, CONFIG)
+    assert issued == direct_issued
+    for threshold, count in expected.items():
+        assert issued[threshold] == count
+    main_rows = runner._window_main_rows(meta, "r1_s1_0", fs, variant, result, config)
     assert [(r["mode"], r["threshold"]) for r in main_rows] == [
         ("no_rejection", 0.0),
         ("legacy", 0.65),
@@ -1259,149 +1396,3 @@ def test_long_segment_missing_peak_counted_once(monkeypatch, tmp_path):
     # Пропущенный пик убирает один интервал, соседние не задваиваются.
     assert no_rej["proposed"] == len(truth) - 2
     assert no_rej["accept"] == no_rej["proposed"]
-
-
-def test_window_close_thresholds_do_not_collide():
-    runner = _load_script("run_next.py")
-    config = json.loads(json.dumps(CONFIG))
-    grid = sorted([float(v) for v in config["threshold_grid"]] + [0.604])
-    config["threshold_grid"] = grid
-    validate_config(config)
-    fs = 100
-    x, truth = make_regular_ecg(fs, 10, 75, seed=3)
-    p = int(truth[4])
-    x[p - 12 : p + 12, 0] *= 0.194
-    y = np.column_stack([x[:, 0], x[:, 0]])
-    peaks = {"xqrs": truth, "neurokit": truth}
-    clean_peaks = {"xqrs": truth.copy(), "neurokit": truth.copy()}
-    params = rejection_params(config)
-    result = runner._evaluate_window_method(
-        "neurokit", y, peaks, clean_peaks, fs, config, params, grid, ppg_ok=False
-    )
-    direct = assess_intervals_multi(
-        y, truth, fs, config, [0.60, 0.604], other_peaks=truth, ppg_ok=False
-    )
-    direct_issued = {
-        t: sum(1 for item in items if item.decision.label == "accept")
-        for t, items in direct.items()
-    }
-    assert direct_issued[0.60] == 11
-    assert direct_issued[0.604] == 9
-    acc: dict = {}
-    meta = {
-        "patient": "p1",
-        "record": "r1",
-        "split": "dev",
-        "third": "1",
-        "category": "contact",
-        "segment": "s1",
-        "start": "0",
-    }
-    variant = runner._WindowVariant(
-        kind="control", variant="control", target="ecg", level=0.0
-    )
-    runner._accumulate_window_method(acc, meta, "r1_s1_0", variant, result, config)
-    rows = runner._mimic_aggregate_rows(
-        acc,
-        [
-            "split",
-            "patient",
-            "record",
-            "category",
-            "kind",
-            "variant",
-            "target",
-            "level",
-            "method",
-            "mode",
-            "threshold",
-            "version",
-            "rejection_mode",
-            "ppg_mode",
-        ],
-    )
-    issued = {
-        float(r["threshold"]): int(r["count_issued"])
-        for r in rows
-        if r["method"] == "neurokit" and r["mode"] == "v2_ecg"
-    }
-    assert issued[0.60] == direct_issued[0.60]
-    assert issued[0.604] == direct_issued[0.604]
-
-
-def test_window_close_thresholds_065_and_0654_diagnostics():
-    runner = _load_script("run_next.py")
-    config2 = json.loads(json.dumps(CONFIG))
-    grid2 = sorted([float(v) for v in config2["threshold_grid"]] + [0.654])
-    config2["threshold_grid"] = grid2
-    validate_config(config2)
-    fs = 100
-    x, truth = make_regular_ecg(fs, 10, 75, seed=3)
-    p = int(truth[4])
-    x[p - 12 : p + 12, 0] *= 0.194
-    y = np.column_stack([x[:, 0], x[:, 0]])
-    peaks = {"xqrs": truth, "neurokit": truth}
-    clean_peaks = {"xqrs": truth.copy(), "neurokit": truth.copy()}
-    params = rejection_params(config2)
-    result = runner._evaluate_window_method(
-        "neurokit", y, peaks, clean_peaks, fs, config2, params, grid2, ppg_ok=False
-    )
-    direct = assess_intervals_multi(
-        y, truth, fs, config2, [0.65, 0.654], other_peaks=truth, ppg_ok=False
-    )
-    direct_issued = {
-        t: sum(1 for item in items if item.decision.label == "accept")
-        for t, items in direct.items()
-    }
-    meta = {
-        "patient": "p1",
-        "record": "r1",
-        "split": "dev",
-        "third": "1",
-        "category": "contact",
-        "segment": "s1",
-        "start": "0",
-    }
-    variant = runner._WindowVariant(
-        kind="control", variant="control", target="ecg", level=0.0
-    )
-    main_rows = runner._window_main_rows(meta, "r1_s1_0", fs, variant, result, config2)
-    assert [(r["mode"], r["threshold"]) for r in main_rows] == [
-        ("no_rejection", 0.0),
-        ("legacy", 0.65),
-        ("v2_ecg", 0.65),
-        ("v2_ppg", 0.65),
-        ("v2_auto", 0.65),
-    ]
-    v2_ecg = next(r for r in main_rows if r["mode"] == "v2_ecg")
-    assert int(v2_ecg["count_issued"]) == direct_issued[0.65]
-    acc: dict = {}
-    runner._accumulate_window_method(acc, meta, "r1_s1_0", variant, result, config2)
-    rows = runner._mimic_aggregate_rows(
-        acc,
-        [
-            "split",
-            "patient",
-            "record",
-            "category",
-            "kind",
-            "variant",
-            "target",
-            "level",
-            "method",
-            "mode",
-            "threshold",
-            "version",
-            "rejection_mode",
-            "ppg_mode",
-        ],
-    )
-    issued = {
-        float(r["threshold"]): int(r["count_issued"])
-        for r in rows
-        if r["method"] == "neurokit" and r["mode"] == "v2_ecg"
-    }
-    assert 0.65 in issued
-    assert 0.654 in issued
-    assert issued[0.65] == direct_issued[0.65]
-    assert issued[0.654] == direct_issued[0.654]

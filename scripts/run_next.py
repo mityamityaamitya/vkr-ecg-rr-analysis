@@ -254,12 +254,12 @@ def apnea_process_record(job: tuple[Any, ...]) -> dict[str, Any]:
         scores_all: list[float | None] = [None] * n_int
         legacy_all: list[float | None] = [None] * n_int
         for j in range(1, len(mrows)):
-            row = mrows[j]
-            if row["rr_ms"] == "":
+            peak_row = mrows[j]
+            if peak_row["rr_ms"] == "":
                 continue
             i = j - 1
             proposed[i] = True
-            end = int(row["sample"])
+            end = int(peak_row["sample"])
             item = v2_by_method[method].get(end)
             if item is not None:
                 reasons_all[i] = tuple(item.reasons)
@@ -268,8 +268,8 @@ def apnea_process_record(job: tuple[Any, ...]) -> dict[str, Any]:
             else:
                 reasons_all[i] = ("insufficient_context",)
                 scores_all[i] = None
-            if legacy_all[i] is None and row["score"] not in ("", "None", "nan"):
-                legacy_all[i] = float(row["score"])
+            if legacy_all[i] is None and peak_row["score"] not in ("", "None", "nan"):
+                legacy_all[i] = float(peak_row["score"])
         ix = np.flatnonzero(proposed)
         rr = 1000.0 * np.diff(peaks)[ix] / fs if len(ix) else np.array([])
         reasons_ix = [reasons_all[i] for i in ix]
@@ -350,19 +350,19 @@ def apnea_process_record(job: tuple[Any, ...]) -> dict[str, Any]:
                     continue
                 masks = stages[stage_key(mode, t)]
                 counts_reason: Counter[str] = Counter()
-                for k in np.flatnonzero(~masks["keep"]):
+                for excluded_idx in np.flatnonzero(~masks["keep"]):
                     if mode == "legacy":
                         reason = (
                             "insufficient_context"
-                            if masks["review"][k]
+                            if masks["review"][excluded_idx]
                             else "below_legacy_threshold"
                         )
                         counts_reason[reason] += 1
-                    elif reasons_ix[k]:
-                        counts_reason.update(reasons_ix[k])
-                    elif scores_ix[k] is None:
+                    elif reasons_ix[excluded_idx]:
+                        counts_reason.update(reasons_ix[excluded_idx])
+                    elif scores_ix[excluded_idx] is None:
                         counts_reason["insufficient_context"] += 1
-                    elif masks["review"][k]:
+                    elif masks["review"][excluded_idx]:
                         counts_reason["borderline_score"] += 1
                     else:
                         counts_reason["below_reject_threshold"] += 1
@@ -415,8 +415,8 @@ def apnea_process_record(job: tuple[Any, ...]) -> dict[str, Any]:
                 "v2_ppg", reasons_ix, scores_ix, params, 0.65, ppg_requested=True
             )
             detail: list[dict[str, Any]] = []
-            for k, i in enumerate(ix):
-                end_sample = int(peaks[i + 1])
+            for k, pair_index in enumerate(ix):
+                end_sample = int(peaks[pair_index + 1])
                 item = v2_by_method[method].get(end_sample)
                 features = item.features if item is not None else None
                 extra = features.extra if features is not None else {}
@@ -541,6 +541,61 @@ def _aggregate_apnea_rows(
     return out
 
 
+def _apnea_leave_one_out(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Один метод, режим и порог. Сначала все записи, затем исключения."""
+    total = aggregate_counts_rows(rows, complete=True)
+    exclusions: list[tuple[str, list[dict[str, Any]]]] = [("none", [])]
+    exclusions.extend((row["record"], [row]) for row in rows)
+    pair = [row for row in rows if row["record"] in ("c05", "c06")]
+    if len(pair) == 2:
+        exclusions.append(("c05+c06", pair))
+
+    first = rows[0]
+    result = []
+    for name, excluded in exclusions:
+        removed = aggregate_counts_rows(excluded)
+        counts = {
+            key: value - removed[key]
+            for key, value in total.items()
+            if key != "complete"
+        }
+        counts["complete"] = True
+        metrics = metrics_from_counts(counts)
+        result.append(
+            {
+                "method": first["method"],
+                "mode": first["mode"],
+                "threshold": first["threshold"],
+                "excluded": name,
+                "n_records": len(rows) - len(excluded),
+                "coverage": metrics["coverage"]["value"],
+                "wrong": metrics["wrong"]["value"],
+                "issued": counts["issued"],
+                "matched": counts["matched"],
+                "bad": counts["bad"],
+                "reference": counts["reference"],
+                "review": counts["review"],
+                "reject": counts["reject"],
+                "proposed": counts["proposed"],
+            }
+        )
+    return result
+
+
+def _x02_non_accept_reasons(rows: list[dict[str, str]]) -> Counter[str]:
+    """Причины review и reject в историческом режиме v2_auto при 0,75."""
+    counts: Counter[str] = Counter()
+    for row in rows:
+        decision = row["decision_v2_auto_075"]
+        if decision == "accept":
+            continue
+        reasons = [reason for reason in row["reasons"].split("|") if reason]
+        if not reasons and decision == "review":
+            reasons = ["borderline_score"]
+        counts.update(reasons)
+    return counts
+
+
 def run_apnea(
     config: dict[str, Any],
     out_dir: Path,
@@ -595,7 +650,7 @@ def run_apnea(
             for r in summary
             if r["method"] == method
             and r["mode"] == mode
-            and abs(float(r["threshold"]) - threshold) < 1e-9
+            and float(r["threshold"]) == threshold
         )
         actual_cov = float(row["coverage"])
         actual_wrong = float(row["wrong"])
@@ -654,7 +709,7 @@ def run_apnea(
                     for r in rows
                     if r["method"] == method
                     and r["mode"] == mode
-                    and abs(float(r["threshold"]) - threshold) < 1e-9
+                    and float(r["threshold"]) == threshold
                 ]
                 if not subset:
                     continue
@@ -700,7 +755,7 @@ def run_apnea(
         for r in rows
         if r["record"] in SELECTED_RECORDS
         and r["mode"] in ("legacy", "v2_auto", "v2_ecg", "v2_ppg")
-        and abs(float(r["threshold"]) - 0.65) < 1e-9
+        and float(r["threshold"]) == 0.65
     ]
     write_csv(out_dir / "apnea_selected_records.csv", selected_rows)
     # Известные регрессионные случаи Apnea отдельно.
@@ -719,7 +774,7 @@ def run_apnea(
                         if r["record"] == record
                         and r["method"] == method
                         and r["mode"] == "v2_auto"
-                        and abs(float(r["threshold"]) - threshold) < 1e-9
+                        and float(r["threshold"]) == threshold
                     ),
                     None,
                 )
@@ -730,7 +785,7 @@ def run_apnea(
                         if r["record"] == record
                         and r["method"] == method
                         and r["mode"] == "v2_ecg"
-                        and abs(float(r["threshold"]) - threshold) < 1e-9
+                        and float(r["threshold"]) == threshold
                     ),
                     None,
                 )
@@ -774,113 +829,11 @@ def run_apnea(
                     for r in rows
                     if r["method"] == method
                     and r["mode"] == mode
-                    and abs(float(r["threshold"]) - threshold) < 1e-9
+                    and float(r["threshold"]) == threshold
                 ]
                 if not group_rows:
                     continue
-                total = aggregate_counts_rows(group_rows, complete=True)
-                total_metrics = metrics_from_counts(total)
-                loo_rows.append(
-                    {
-                        "method": method,
-                        "mode": mode,
-                        "threshold": threshold,
-                        "excluded": "none",
-                        "n_records": len(group_rows),
-                        "coverage": total_metrics["coverage"]["value"],
-                        "wrong": total_metrics["wrong"]["value"],
-                        "issued": int(total["issued"]),
-                        "matched": int(total["matched"]),
-                        "bad": int(total["bad"]),
-                        "reference": int(total["reference"]),
-                        "review": int(total["review"]),
-                        "reject": int(total["reject"]),
-                        "proposed": int(total["proposed"]),
-                    }
-                )
-                for row in group_rows:
-                    counts = {
-                        key: int(total[key]) - int(row[f"count_{key}"])
-                        for key in (
-                            "tp",
-                            "fp",
-                            "fn",
-                            "proposed",
-                            "issued",
-                            "matched",
-                            "reference",
-                            "bad",
-                            "unmatched_accepted",
-                            "review",
-                            "reject",
-                            "breaks",
-                        )
-                    }
-                    counts["absolute_ms"] = float(total["absolute_ms"]) - float(
-                        row["count_absolute_ms"]
-                    )
-                    counts["complete"] = True
-                    metrics = metrics_from_counts(counts)
-                    loo_rows.append(
-                        {
-                            "method": method,
-                            "mode": mode,
-                            "threshold": threshold,
-                            "excluded": row["record"],
-                            "n_records": len(group_rows) - 1,
-                            "coverage": metrics["coverage"]["value"],
-                            "wrong": metrics["wrong"]["value"],
-                            "issued": int(counts["issued"]),
-                            "matched": int(counts["matched"]),
-                            "bad": int(counts["bad"]),
-                            "reference": int(counts["reference"]),
-                            "review": int(counts["review"]),
-                            "reject": int(counts["reject"]),
-                            "proposed": int(counts["proposed"]),
-                        }
-                    )
-                pair = [r for r in group_rows if r["record"] in ("c05", "c06")]
-                if len(pair) == 2:
-                    counts = {
-                        key: int(total[key]) - sum(int(r[f"count_{key}"]) for r in pair)
-                        for key in (
-                            "tp",
-                            "fp",
-                            "fn",
-                            "proposed",
-                            "issued",
-                            "matched",
-                            "reference",
-                            "bad",
-                            "unmatched_accepted",
-                            "review",
-                            "reject",
-                            "breaks",
-                        )
-                    }
-                    counts["absolute_ms"] = float(total["absolute_ms"]) - sum(
-                        float(r["count_absolute_ms"]) for r in pair
-                    )
-                    counts["complete"] = True
-                    metrics = metrics_from_counts(counts)
-                    loo_rows.append(
-                        {
-                            "method": method,
-                            "mode": mode,
-                            "threshold": threshold,
-                            "excluded": "c05+c06",
-                            "n_records": len(group_rows) - 2,
-                            "coverage": metrics["coverage"]["value"],
-                            "wrong": metrics["wrong"]["value"],
-                            "issued": int(counts["issued"]),
-                            "matched": int(counts["matched"]),
-                            "bad": int(counts["bad"]),
-                            "reference": int(counts["reference"]),
-                            "review": int(counts["review"]),
-                            "reject": int(counts["reject"]),
-                            "proposed": int(counts["proposed"]),
-                        }
-                    )
+                loo_rows.extend(_apnea_leave_one_out(group_rows))
     write_csv(out_dir / "apnea_leave_one_out.csv", loo_rows)
     # Разбор x02.
     x02_summary: dict[str, Any] = {}
@@ -891,15 +844,6 @@ def run_apnea(
         with detail_path.open(newline="") as stream:
             detail = list(csv.DictReader(stream))
         decisions = Counter(row["decision_v2_auto_075"] for row in detail)
-        reasons = Counter()
-        for row in detail:
-            if row["decision_v2_auto_075"] == "accept":
-                continue
-            row_reasons = [r for r in row["reasons"].split("|") if r]
-            if not row_reasons and row["decision_v2_auto_075"] == "review":
-                row_reasons = ["borderline_score"]
-            for reason in row_reasons:
-                reasons[reason] += 1
         binding = Counter(row["binding_component"] for row in detail)
         scores = np.array(
             [float(row["score"]) for row in detail if row["score"] not in ("", "None")]
@@ -917,15 +861,6 @@ def run_apnea(
         legacy_accept_decisions = Counter(
             row["decision_v2_auto_075"] for row in legacy_accept
         )
-        legacy_accept_reasons = Counter()
-        for row in legacy_accept:
-            if row["decision_v2_auto_075"] == "accept":
-                continue
-            row_reasons = [r for r in row["reasons"].split("|") if r]
-            if not row_reasons and row["decision_v2_auto_075"] == "review":
-                row_reasons = ["borderline_score"]
-            for reason in row_reasons:
-                legacy_accept_reasons[reason] += 1
         legacy_accept_binding = Counter(
             row["binding_component"] for row in legacy_accept
         )
@@ -939,12 +874,16 @@ def run_apnea(
         x02_summary[method] = {
             "n_intervals": len(detail),
             "decisions_v2_auto_075": dict(decisions),
-            "reasons_non_accept_v2_auto_075": dict(reasons.most_common()),
+            "reasons_non_accept_v2_auto_075": dict(
+                _x02_non_accept_reasons(detail).most_common()
+            ),
             "binding_component": dict(binding.most_common()),
             "legacy_accept_to_v2_auto_075": {
                 "n_legacy_accept": len(legacy_accept),
                 "decisions": dict(legacy_accept_decisions),
-                "reasons_non_accept": dict(legacy_accept_reasons.most_common()),
+                "reasons_non_accept": dict(
+                    _x02_non_accept_reasons(legacy_accept).most_common()
+                ),
                 "binding_component": dict(legacy_accept_binding.most_common()),
                 "score_quantiles": {
                     "min": float(legacy_accept_scores.min())
@@ -1416,7 +1355,7 @@ def _synthetic_grid(rows: list[dict[str, Any]], split: str) -> list[dict[str, An
                         and r["method"] == method
                         and r["case_type"] == "peak_corruption"
                         and r["mode"] == mode
-                        and abs(float(r["threshold"]) - threshold) < 1e-9
+                        and float(r["threshold"]) == threshold
                     ]
                     wave_rows = [
                         r
@@ -1425,7 +1364,7 @@ def _synthetic_grid(rows: list[dict[str, Any]], split: str) -> list[dict[str, An
                         and r["method"] == method
                         and r["case_type"] == "waveform_known_peaks"
                         and r["mode"] == mode
-                        and abs(float(r["threshold"]) - threshold) < 1e-9
+                        and float(r["threshold"]) == threshold
                     ]
                     combined_rows = peak_rows + wave_rows
                     diagnostic_rows = wave_rows
@@ -1438,7 +1377,7 @@ def _synthetic_grid(rows: list[dict[str, Any]], split: str) -> list[dict[str, An
                         and r["method"] == method
                         and r["case_type"] == "detector_full"
                         and r["mode"] == mode
-                        and abs(float(r["threshold"]) - threshold) < 1e-9
+                        and float(r["threshold"]) == threshold
                     ]
                     wave_rows = []
                     combined_rows = peak_rows
@@ -1994,7 +1933,7 @@ def _accumulate_window_method(
     config: dict[str, Any],
 ) -> None:
     """Накопить метрики одного метода по всем режимам и порогам окна."""
-    for (mode, t), _labels in result.labels_by_stage.items():
+    for mode, t in result.labels_by_stage:
         sk = stage_key(mode, t)
         st = result.evaluation["stages"][sk]
         mode_meta = _mode_meta(mode, config, result.method)
@@ -2046,9 +1985,9 @@ def _window_main_rows(
 ) -> list[dict[str, Any]]:
     """Основные строки окна: no_rejection и режимы на пороге 0,65."""
     rows: list[dict[str, Any]] = []
-    for (mode, t), _labels in result.labels_by_stage.items():
+    for mode, t in result.labels_by_stage:
         is_main = (mode == "no_rejection") or (
-            abs(t - MIMIC_MAIN_THRESHOLD) < 1e-9 and mode in MIMIC_MAIN_MODES
+            t == MIMIC_MAIN_THRESHOLD and mode in MIMIC_MAIN_MODES
         )
         if not is_main:
             continue
@@ -2193,7 +2132,7 @@ def mimic_process_record(job: tuple[Any, ...]) -> dict[str, Any]:
                     dict[str, dict[float, np.ndarray]],
                 ],
             ] = {}
-            for y, tag, details in items:
+            for y, tag, _ in items:
                 kind = str(tag["kind"])
                 variant = str(tag["variant"])
                 target = str(tag["target"])
@@ -2493,14 +2432,14 @@ def run_mimic(
     windows = list(csv.DictReader(windows_path.open(newline="")))
     if len(windows) != 447:
         raise ValueError(f"ожидалось 447 окон MIMIC, получено {len(windows)}")
-    by_record: dict[str, list[dict[str, str]]] = {}
+    windows_by_record: dict[str, list[dict[str, str]]] = {}
     for row in windows:
-        by_record.setdefault(row["record"], []).append(row)
-    record_names = sorted(by_record)
+        windows_by_record.setdefault(row["record"], []).append(row)
+    record_names = sorted(windows_by_record)
     grid = [float(v) for v in config["threshold_grid"]]
     jobs = [
         (record, rows, config, str(segments_path), str(out_dir), grid)
-        for record, rows in sorted(by_record.items())
+        for record, rows in sorted(windows_by_record.items())
     ]
     results: list[dict[str, Any]] = []
     if workers > 1:
@@ -3349,7 +3288,7 @@ def run_threshold(
                     for r in test_rows
                     if r["method"] == selected["method"]
                     and r["mode"] == selected["mode"]
-                    and abs(float(r["threshold"]) - float(selected["threshold"])) < 1e-9
+                    and float(r["threshold"]) == float(selected["threshold"])
                 ),
                 None,
             )

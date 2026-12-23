@@ -55,7 +55,7 @@ def labels_for_mode_threshold(
     params: Mapping[str, Any],
     threshold: float,
     *,
-    base_labels: Sequence[str] | None = None,
+    base_labels: Sequence[str] | np.ndarray | None = None,
     ppg_requested: bool = False,
     ppg_available: bool = False,
     ppg_influenced: bool = False,

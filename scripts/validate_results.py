@@ -699,9 +699,9 @@ def _check_mode_meta(row: dict[str, Any], grid: list[float], where: str) -> None
         raise ValueError(f"Неизвестный режим {mode} {where}")
     threshold = float(row.get("threshold", "nan"))
     if mode == "no_rejection":
-        if not isclose(threshold, 0.0, abs_tol=1e-9):
+        if threshold != 0.0:
             raise ValueError(f"no_rejection должен иметь порог 0 {where}")
-    elif not any(isclose(threshold, t, abs_tol=1e-9) for t in grid):
+    elif threshold not in grid:
         raise ValueError(f"Порог {threshold} вне сетки {where}")
     method = row.get("method", "")
     expected = _expected_mode_meta(mode, method)
@@ -947,7 +947,7 @@ def _validate_next_apnea(
         if r["record"] == "x02"
         and r["method"] == "neurokit"
         and r["mode"] == "legacy"
-        and isclose(float(r["threshold"]), 0.65, abs_tol=1e-9)
+        and float(r["threshold"]) == 0.65
     )
     x02_nk_v2 = next(
         r
@@ -955,7 +955,7 @@ def _validate_next_apnea(
         if r["record"] == "x02"
         and r["method"] == "neurokit"
         and r["mode"] == "v2_auto"
-        and isclose(float(r["threshold"]), 0.75, abs_tol=1e-9)
+        and float(r["threshold"]) == 0.75
     )
     if int(x02_nk["count_matched"]) != 35948:
         raise ValueError("x02 NeuroKit2 legacy matched != 35948")
@@ -1740,11 +1740,7 @@ def _validate_next_threshold(
                     for row in test_grid
                     if row["method"] == selected["method"]
                     and row["mode"] == selected["mode"]
-                    and isclose(
-                        float(row["threshold"]),
-                        float(selected["threshold"]),
-                        abs_tol=1e-9,
-                    )
+                    and float(row["threshold"]) == float(selected["threshold"])
                 ),
                 None,
             )
@@ -1754,7 +1750,14 @@ def _validate_next_threshold(
                 raise ValueError(
                     f"Нет test в threshold_selection.json для {min_cov}, {rep}"
                 )
-            for field in ("errors", "coverage", "accepted_corrupted_wave"):
+            for field in (
+                "method",
+                "mode",
+                "threshold",
+                "errors",
+                "coverage",
+                "accepted_corrupted_wave",
+            ):
                 if str(rep_variant["test"][field]) != str(test_match[field]):
                     raise ValueError(
                         f"test {field} для min_coverage={min_cov}, {rep} не совпадает"
