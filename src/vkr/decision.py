@@ -7,7 +7,9 @@ hard-причины и причины review), и пограничный бал�
 интервал уходит в ``review`` с причиной ``insufficient_context``.
 
 Границы порогов: ``score == accept_threshold`` — ``accept``;
-``score == reject_threshold`` — ``review`` (не ``reject``).
+``score == reject_threshold`` — ``review`` (не ``reject``) при
+``reject_threshold < accept_threshold``; при равных порогах равенство
+порогу — ``accept``.
 """
 
 from __future__ import annotations
@@ -75,6 +77,25 @@ def decide_from_features(
     """Решение по причинам, баллу и параметрам порогов.
 
     ``params`` содержит ``accept_threshold`` и ``reject_threshold``.
+
+    Приоритеты:
+    1. любая hard-причина из ``HARD_REASONS`` — ``reject``;
+    2. любая причина из ``REVIEW_REASONS`` или отсутствие балла
+       (``score=None``, в том числе нечисловой балл) — ``review``;
+    3. иначе сравнение с порогами: ``score < reject_threshold`` — ``reject``,
+       ``score < accept_threshold`` — ``review`` с ``borderline_score``,
+       иначе ``accept``.
+
+    ``borderline_score`` из входных причин снимается: сам по себе он не
+    фиксирует ``review``, а выставляется заново при сравнении с порогами.
+    Поэтому при смене порога причина пересчитывается, и балл не ниже нового
+    ``accept_threshold`` даёт ``accept``.
+
+    Обе проверки порогов строгие (``<``), поэтому равенство границе зависит от
+    соотношения порогов: при ``reject_threshold < accept_threshold``
+    ``score == reject_threshold`` — ``review``, ``score == accept_threshold`` —
+    ``accept``; при равных порогах (режим ``legacy``) ``score == threshold`` —
+    ``accept``. Ноль — валидный балл и отличается от ``None``.
     """
     base = threshold_independent_reasons(reasons)
     if score is not None and not isfinite(score):
@@ -92,13 +113,15 @@ def decide_from_features(
         return Decision(
             label="reject", reasons=base, score=score, version=version, **flags
         )
-    if review:
+    # Причина review не зависит от порога: даже высокий балл не даёт accept.
+    # borderline_score из входных причин снят выше, поэтому он не мешает
+    # пересчёту решения при смене порога.
+    # Отсутствие балла тоже сюда попадает: при score=None в base уже добавлен
+    # insufficient_context (он входит в REVIEW_REASONS), поэтому review=True.
+    # Явная проверка score is None нужна, чтобы сузить тип score до float ниже.
+    if review or score is None:
         return Decision(
             label="review", reasons=base, score=score, version=version, **flags
-        )
-    if score is None:
-        return Decision(
-            label="review", reasons=base, score=None, version=version, **flags
         )
     reject_threshold = float(params["reject_threshold"])
     accept_threshold = float(params["accept_threshold"])

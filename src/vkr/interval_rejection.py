@@ -414,6 +414,44 @@ def _is_extra_peak(
     return False, None
 
 
+def _valid_pairs(
+    peaks: np.ndarray,
+    x2: np.ndarray,
+    break_positions: np.ndarray,
+) -> list[int]:
+    """Индексы левых пиков RR, пригодных для оценки: внутри сигнала, без NaN и разрывов."""
+    n = len(x2)
+    valid: list[int] = []
+    for i in range(len(peaks) - 1):
+        s, e = int(peaks[i]), int(peaks[i + 1])
+        if s < 0 or e >= n or e <= s:
+            continue
+        if not np.isfinite(x2[s : e + 1, 0]).all():
+            continue
+        if _crosses_break(s, e, break_positions):
+            continue
+        valid.append(i)
+    return valid
+
+
+def _continuous_runs(valid: list[int]) -> dict[int, tuple[int, int]]:
+    """Карта «индекс RR → границы его непрерывного участка»."""
+    runs: list[tuple[int, int]] = []
+    run_start = valid[0]
+    prev = valid[0]
+    for i in valid[1:]:
+        if i != prev + 1:
+            runs.append((run_start, prev))
+            run_start = i
+        prev = i
+    runs.append((run_start, prev))
+    run_of: dict[int, tuple[int, int]] = {}
+    for a, b in runs:
+        for i in range(a, b + 1):
+            run_of[i] = (a, b)
+    return run_of
+
+
 def _dedupe(items: list[str]) -> tuple[str, ...]:
     seen: set[str] = set()
     out: list[str] = []
@@ -438,6 +476,423 @@ class _CoreInterval:
     ppg_requested: bool
     ppg_available: bool
     version: str = "v2"
+
+
+@dataclass(frozen=True)
+class _CoreInputs:
+    """Общие для всех RR данные одного вызова ``_assess_core``."""
+
+    peaks: np.ndarray
+    fs: int
+    p: dict[str, Any]
+    x2: np.ndarray
+    ecg_f: np.ndarray
+    template: np.ndarray | None
+    other_peaks: np.ndarray | None
+    op_sorted: np.ndarray | None
+    durations: dict[int, float]
+    valid_set: set[int]
+    hard_signal: dict[int, bool]
+    hard_reasons: dict[int, list[str]]
+    run_of: dict[int, tuple[int, int]]
+    disagreement_tol: int
+    global_median: float | None
+    scale: float
+    legacy_sc: np.ndarray
+    legacy_reasons: np.ndarray
+    ppg_info: dict[str, Any]
+    requested: bool
+    sig_feats: dict[int, dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class _RRContext:
+    """Окружение одного RR: участок, соседи, локальная медиана и признаки сомнения."""
+
+    run_a: int
+    run_b: int
+    neighbor_count: int
+    local_median: float | None
+    local_mad: float | None
+    neighbor_deficit: bool
+    ratio: float | None
+    near_double: bool
+    long_rr: bool
+    short_pair_sum: float | None
+    detector_disagreement: bool
+    suspicious: bool
+
+
+def _rr_context(inputs: _CoreInputs, i: int) -> _RRContext:
+    """Посчитать окружение RR i: соседей в пределах участка и признаки сомнения."""
+    p = inputs.p
+    peaks = inputs.peaks
+    durations = inputs.durations
+    valid_set = inputs.valid_set
+    hard_signal = inputs.hard_signal
+    run_a, run_b = inputs.run_of[i]
+    k_neighbors = int(p["neighbor_k"])
+    min_neighbors = int(p["min_neighbors"])
+    s, e = int(peaks[i]), int(peaks[i + 1])
+    dur = durations[i]
+    neighbors = [
+        j
+        for j in range(max(run_a, i - k_neighbors), min(run_b, i + k_neighbors) + 1)
+        if j != i and j in valid_set and not hard_signal[j]
+    ]
+    neighbor_count = len(neighbors)
+    if neighbor_count:
+        nd = np.array([durations[j] for j in neighbors], dtype=float)
+        local_median = float(np.median(nd))
+        local_mad = float(1.4826 * np.median(np.abs(nd - local_median)))
+    else:
+        local_median = None
+        local_mad = None
+    neighbor_deficit = neighbor_count < min_neighbors
+    ratio = (
+        dur / local_median if local_median is not None and local_median > 0 else None
+    )
+    near_double = bool(
+        ratio is not None
+        and not neighbor_deficit
+        and float(p["near_double_low"]) <= ratio <= float(p["near_double_high"])
+    )
+    long_rr = bool(
+        dur >= float(p["long_rr_min_s"])
+        or (
+            inputs.global_median is not None
+            and inputs.global_median > 0
+            and dur > 1.5 * inputs.global_median
+        )
+    )
+    short_pair_sum: float | None = None
+    if (
+        ratio is not None
+        and ratio >= float(p["near_double_low"])
+        and local_median is not None
+        and local_median > 0
+    ):
+        short_thr = float(p["short_rr_ratio"]) * local_median
+        tol = float(p["short_pair_tolerance"]) * max(local_median, dur)
+        for j in range(run_a, run_b):
+            if j in (i, i - 1) or j not in valid_set or j + 1 not in valid_set:
+                continue
+            if durations[j] < short_thr and durations[j + 1] < short_thr:
+                total = durations[j] + durations[j + 1]
+                if abs(total - dur) <= tol:
+                    short_pair_sum = float(total)
+                    break
+    detector_disagreement = False
+    if inputs.op_sorted is not None:
+        pos = int(
+            np.searchsorted(inputs.op_sorted, s + inputs.disagreement_tol, side="right")
+        )
+        detector_disagreement = bool(
+            pos < len(inputs.op_sorted)
+            and inputs.op_sorted[pos] < e - inputs.disagreement_tol
+        )
+    suspicious = bool(
+        near_double
+        or detector_disagreement
+        or short_pair_sum is not None
+        or long_rr
+        or (local_median is not None and local_median > 0 and dur > 1.5 * local_median)
+    )
+    return _RRContext(
+        run_a=run_a,
+        run_b=run_b,
+        neighbor_count=neighbor_count,
+        local_median=local_median,
+        local_mad=local_mad,
+        neighbor_deficit=neighbor_deficit,
+        ratio=ratio,
+        near_double=near_double,
+        long_rr=long_rr,
+        short_pair_sum=short_pair_sum,
+        detector_disagreement=detector_disagreement,
+        suspicious=suspicious,
+    )
+
+
+@dataclass(frozen=True)
+class _IntervalFacts:
+    """Факты одного RR: PPG, внутренние кандидаты, лишний пик, край и форма."""
+
+    ppg_available: bool
+    ppg_consistent: bool | None
+    expected_delay: float | None
+    ppg_missed: bool
+    strong_candidates: list[dict[str, Any]]
+    weak_candidates: list[dict[str, Any]]
+    best_candidate: dict[str, Any] | None
+    extra_flag: bool
+    extra_score: float | None
+    extra_sample: int | None
+    edge_peak: bool
+    legacy_score: float | None
+
+
+def _interval_facts(inputs: _CoreInputs, i: int, ctx: _RRContext) -> _IntervalFacts:
+    """Собрать факты одного RR: PPG, внутренние кандидаты, лишний пик, край, форма."""
+    p = inputs.p
+    peaks = inputs.peaks
+    fs = inputs.fs
+    s, e = int(peaks[i]), int(peaks[i + 1])
+    ppg_available, ppg_consistent, expected_delay, ppg_missed_raw = ppg_interval(
+        peaks,
+        i,
+        fs,
+        p,
+        inputs.ppg_info,
+        inputs.hard_signal,
+        inputs.valid_set,
+        ctx.run_a,
+        ctx.run_b,
+    )
+    ppg_missed = bool(ppg_missed_raw and ctx.suspicious)
+    candidates: list[dict[str, Any]] = []
+    if ctx.suspicious:
+        candidates = _internal_candidates(
+            inputs.x2,
+            s,
+            e,
+            fs,
+            p,
+            inputs.ecg_f,
+            inputs.template,
+            inputs.other_peaks,
+            inputs.ppg_info,
+            expected_delay if ppg_available else None,
+            inputs.scale,
+        )
+    strong_candidates = [c for c in candidates if c["strong"]]
+    weak_candidates = [c for c in candidates if not c["strong"]]
+    best_candidate = max(candidates, key=lambda c: c["score"]) if candidates else None
+
+    extra_flag = False
+    extra_score: float | None = None
+    extra_sample: int | None = None
+    for j in (i, i + 1):
+        flag, shape = _is_extra_peak(
+            j,
+            peaks,
+            inputs.durations,
+            inputs.valid_set,
+            ctx.local_median,
+            p,
+            inputs.legacy_sc,
+            inputs.legacy_reasons,
+        )
+        if flag:
+            extra_flag = True
+            extra_score = shape
+            extra_sample = int(peaks[j])
+            break
+
+    edge_margin = int(round(float(p["edge_margin_s"]) * fs))
+    edge_peak = bool(s < edge_margin or e > len(inputs.x2) - 1 - edge_margin)
+
+    legacy_reasons = inputs.legacy_reasons
+    if legacy_reasons[i] in ("incomplete", "too_few_beats") or legacy_reasons[
+        i + 1
+    ] in ("incomplete", "too_few_beats"):
+        legacy_score: float | None = None
+    else:
+        legacy_score = float(min(inputs.legacy_sc[i], inputs.legacy_sc[i + 1]))
+
+    return _IntervalFacts(
+        ppg_available=ppg_available,
+        ppg_consistent=ppg_consistent,
+        expected_delay=expected_delay,
+        ppg_missed=ppg_missed,
+        strong_candidates=strong_candidates,
+        weak_candidates=weak_candidates,
+        best_candidate=best_candidate,
+        extra_flag=extra_flag,
+        extra_score=extra_score,
+        extra_sample=extra_sample,
+        edge_peak=edge_peak,
+        legacy_score=legacy_score,
+    )
+
+
+def _interval_verdict(
+    inputs: _CoreInputs,
+    i: int,
+    ctx: _RRContext,
+    facts: _IntervalFacts,
+) -> tuple[tuple[str, ...], float | None, bool]:
+    """Причины, балл и флаг PPG-алерта одного RR в исходном порядке проверок."""
+    p = inputs.p
+    hard_reasons = inputs.hard_reasons[i]
+    reasons: list[str] = list(hard_reasons)
+    if ctx.near_double:
+        reasons.append("near_double_rr")
+    if ctx.detector_disagreement:
+        reasons.append("detector_disagreement")
+    if ctx.neighbor_deficit and ctx.long_rr:
+        reasons.append("neighbor_deficit")
+    if ctx.short_pair_sum is not None:
+        reasons.append("short_pair_sum")
+    if facts.strong_candidates:
+        reasons.append("internal_candidate")
+    elif facts.weak_candidates:
+        reasons.append("weak_internal_candidate")
+    if facts.extra_flag:
+        reasons.append("extra_peak")
+    if facts.ppg_available:
+        if facts.ppg_consistent is False:
+            reasons.append("ppg_inconsistent")
+        if facts.ppg_missed and not facts.strong_candidates:
+            reasons.append("ppg_missed_pulse")
+    if facts.edge_peak:
+        reasons.append("edge_peak")
+    if facts.legacy_score is not None and facts.legacy_score < float(
+        p["reject_threshold"]
+    ):
+        reasons.append("low_shape_score")
+
+    signal_score = 0.0 if hard_reasons else 1.0
+    rhythm_score = 1.0
+    if (
+        ctx.near_double
+        or ctx.detector_disagreement
+        or ctx.short_pair_sum is not None
+        or (ctx.neighbor_deficit and ctx.long_rr)
+    ):
+        rhythm_score = 0.5
+    candidate_score = (
+        0.0 if facts.strong_candidates else (0.5 if facts.weak_candidates else 1.0)
+    )
+    extra_component = 0.0 if facts.extra_flag else 1.0
+    ppg_score = 1.0
+    if facts.ppg_available and facts.ppg_consistent is False:
+        ppg_score = 0.5
+    if facts.ppg_available and facts.ppg_missed and not facts.strong_candidates:
+        ppg_score = min(ppg_score, 0.5)
+    edge_score = 0.5 if facts.edge_peak else 1.0
+    if facts.legacy_score is None:
+        # Нет оценки формы: не подменяем её максимальной уверенностью.
+        score: float | None = None
+    else:
+        score = float(
+            np.clip(
+                min(
+                    signal_score,
+                    rhythm_score,
+                    candidate_score,
+                    extra_component,
+                    ppg_score,
+                    facts.legacy_score,
+                    edge_score,
+                ),
+                0.0,
+                1.0,
+            )
+        )
+    ppg_alert = bool(
+        facts.ppg_available
+        and (
+            facts.ppg_consistent is False
+            or (facts.ppg_missed and not facts.strong_candidates)
+        )
+    )
+    return _dedupe(reasons), score, ppg_alert
+
+
+def _interval_features(
+    inputs: _CoreInputs,
+    i: int,
+    ctx: _RRContext,
+    facts: _IntervalFacts,
+    ppg_alert: bool,
+) -> IntervalFeatures:
+    """Собрать IntervalFeatures одного RR с теми же полями и словарём extra."""
+    s, e = int(inputs.peaks[i]), int(inputs.peaks[i + 1])
+    dur = inputs.durations[i]
+    sig = inputs.sig_feats[i]
+    ppg_info = inputs.ppg_info
+    requested = inputs.requested
+    legacy_pair = (str(inputs.legacy_reasons[i]), str(inputs.legacy_reasons[i + 1]))
+    scale = inputs.scale
+    return IntervalFeatures(
+        start=s,
+        end=e,
+        duration_s=float(dur),
+        longest_equal_s=sig["longest_equal_s"],
+        longest_equal_fraction=sig["longest_equal_fraction"],
+        longest_near_constant_s=sig["longest_near_constant_s"],
+        low_variability_s=sig["low_variability_s"],
+        saturation_fraction=sig["saturation_fraction"],
+        local_median_rr_s=ctx.local_median,
+        local_mad_rr_s=ctx.local_mad,
+        neighbor_count=ctx.neighbor_count,
+        rr_ratio_to_median=ctx.ratio,
+        near_double_rr=ctx.near_double,
+        short_pair_sum_s=ctx.short_pair_sum,
+        detector_disagreement=ctx.detector_disagreement,
+        internal_candidates=len(facts.strong_candidates),
+        extra_peak_score=facts.extra_score,
+        ppg_requested=requested,
+        ppg_available=facts.ppg_available,
+        ppg_consistent=facts.ppg_consistent,
+        extra={
+            "flat_start": (
+                s + sig["flat_start"] if sig["longest_equal_s"] > 0 else None
+            ),
+            "flat_end": (s + sig["flat_end"] if sig["longest_equal_s"] > 0 else None),
+            "near_constant_start": (
+                s + sig["near_constant_start"]
+                if sig["longest_near_constant_s"] > 0
+                else None
+            ),
+            "near_constant_end": (
+                s + sig["near_constant_end"]
+                if sig["longest_near_constant_s"] > 0
+                else None
+            ),
+            "low_variability_start": (
+                s + sig["low_variability_start"]
+                if sig["low_variability_s"] > 0
+                else None
+            ),
+            "low_variability_end": (
+                s + sig["low_variability_end"] if sig["low_variability_s"] > 0 else None
+            ),
+            "saturation_duration_s": sig["saturation_duration_s"],
+            "saturation_start": (
+                s + sig["saturation_start"]
+                if sig["saturation_duration_s"] > 0
+                else None
+            ),
+            "saturation_end": (
+                s + sig["saturation_end"] if sig["saturation_duration_s"] > 0 else None
+            ),
+            "neighbor_deficit": ctx.neighbor_deficit,
+            "long_rr": ctx.long_rr,
+            "internal_candidate_score": (
+                float(facts.best_candidate["score"]) if facts.best_candidate else None
+            ),
+            "internal_candidate_sample": (
+                int(facts.best_candidate["sample"]) if facts.best_candidate else None
+            ),
+            "weak_internal_candidates": len(facts.weak_candidates),
+            "extra_peak": facts.extra_flag,
+            "extra_peak_sample": facts.extra_sample,
+            "edge_peak": facts.edge_peak,
+            "ppg_requested": requested,
+            "ppg_alert": ppg_alert,
+            "ppg_delay_s": facts.expected_delay,
+            "ppg_missed_pulse": facts.ppg_missed,
+            "ppg_assigned_fraction": float(ppg_info["assigned_fraction"]),
+            "ppg_delay_consistency": float(ppg_info["delay_consistency"]),
+            "ppg_delay_mad_s": ppg_info["delay_mad_s"],
+            "ppg_sign": int(ppg_info["sign"]),
+            "ppg_reason": str(ppg_info["reason"]),
+            "legacy_reasons": "|".join([legacy_pair[0], legacy_pair[1]]),
+            "scale": float(scale),
+        },
+    )
 
 
 def _assess_core(
@@ -474,16 +929,7 @@ def _assess_core(
         (float(finite_z.min()), float(finite_z.max())) if len(finite_z) else (0.0, 0.0)
     )
 
-    valid: list[int] = []
-    for i in range(len(peaks) - 1):
-        s, e = int(peaks[i]), int(peaks[i + 1])
-        if s < 0 or e >= n or e <= s:
-            continue
-        if not np.isfinite(x2[s : e + 1, 0]).all():
-            continue
-        if _crosses_break(s, e, break_positions):
-            continue
-        valid.append(i)
+    valid = _valid_pairs(peaks, x2, break_positions)
     if not valid:
         return [], p
     valid_set = set(valid)
@@ -494,29 +940,15 @@ def _assess_core(
     )
     disagreement_tol = int(round(float(p["candidate_match_tol_s"]) * fs))
 
-    runs: list[tuple[int, int]] = []
-    run_start = valid[0]
-    prev = valid[0]
-    for i in valid[1:]:
-        if i != prev + 1:
-            runs.append((run_start, prev))
-            run_start = i
-        prev = i
-    runs.append((run_start, prev))
-    run_of: dict[int, tuple[int, int]] = {}
-    for a, b in runs:
-        for i in range(a, b + 1):
-            run_of[i] = (a, b)
+    run_of = _continuous_runs(valid)
 
     durations = {i: (int(peaks[i + 1]) - int(peaks[i])) / fs for i in valid}
     sig_feats: dict[int, dict[str, Any]] = {}
-    scales: dict[int, float] = {}
     hard_signal: dict[int, bool] = {}
     hard_reasons: dict[int, list[str]] = {}
     scale = _robust_scale(x2[:, 0])
     for i in valid:
         s, e = int(peaks[i]), int(peaks[i + 1])
-        scales[i] = scale
         f = _signal_features(x2[s : e + 1, 0], fs, scale, rails, p)
         sig_feats[i] = f
         hard_list = _hard_signal_reasons(f, p, durations[i])
@@ -524,305 +956,47 @@ def _assess_core(
         hard_signal[i] = bool(hard_list)
 
     global_median = float(np.median([durations[i] for i in valid])) if valid else None
-    k_neighbors = int(p["neighbor_k"])
-    min_neighbors = int(p["min_neighbors"])
+    inputs = _CoreInputs(
+        peaks=peaks,
+        fs=fs,
+        p=p,
+        x2=x2,
+        ecg_f=ecg_f,
+        template=template,
+        other_peaks=other_peaks,
+        op_sorted=op_sorted,
+        durations=durations,
+        valid_set=valid_set,
+        hard_signal=hard_signal,
+        hard_reasons=hard_reasons,
+        run_of=run_of,
+        disagreement_tol=disagreement_tol,
+        global_median=global_median,
+        scale=scale,
+        legacy_sc=legacy_sc,
+        legacy_reasons=legacy_reasons,
+        ppg_info=ppg_info,
+        requested=requested,
+        sig_feats=sig_feats,
+    )
     core: list[_CoreInterval] = []
 
     for i in valid:
-        s, e = int(peaks[i]), int(peaks[i + 1])
-        dur = durations[i]
-        run_a, run_b = run_of[i]
-        neighbors = [
-            j
-            for j in range(max(run_a, i - k_neighbors), min(run_b, i + k_neighbors) + 1)
-            if j != i and j in valid_set and not hard_signal[j]
-        ]
-        neighbor_count = len(neighbors)
-        if neighbor_count:
-            nd = np.array([durations[j] for j in neighbors], dtype=float)
-            local_median = float(np.median(nd))
-            local_mad = float(1.4826 * np.median(np.abs(nd - local_median)))
-        else:
-            local_median = None
-            local_mad = None
-        neighbor_deficit = neighbor_count < min_neighbors
-        ratio = (
-            dur / local_median
-            if local_median is not None and local_median > 0
-            else None
-        )
-        near_double = bool(
-            ratio is not None
-            and not neighbor_deficit
-            and float(p["near_double_low"]) <= ratio <= float(p["near_double_high"])
-        )
-        long_rr = bool(
-            dur >= float(p["long_rr_min_s"])
-            or (
-                global_median is not None
-                and global_median > 0
-                and dur > 1.5 * global_median
-            )
-        )
-        short_pair_sum: float | None = None
-        if (
-            ratio is not None
-            and ratio >= float(p["near_double_low"])
-            and local_median is not None
-            and local_median > 0
-        ):
-            short_thr = float(p["short_rr_ratio"]) * local_median
-            tol = float(p["short_pair_tolerance"]) * max(local_median, dur)
-            for j in range(run_a, run_b):
-                if j in (i, i - 1) or j not in valid_set or j + 1 not in valid_set:
-                    continue
-                if durations[j] < short_thr and durations[j + 1] < short_thr:
-                    total = durations[j] + durations[j + 1]
-                    if abs(total - dur) <= tol:
-                        short_pair_sum = float(total)
-                        break
-        detector_disagreement = False
-        if op_sorted is not None:
-            pos = int(np.searchsorted(op_sorted, s + disagreement_tol, side="right"))
-            detector_disagreement = bool(
-                pos < len(op_sorted) and op_sorted[pos] < e - disagreement_tol
-            )
-
-        suspicious = bool(
-            near_double
-            or detector_disagreement
-            or short_pair_sum is not None
-            or long_rr
-            or (
-                local_median is not None
-                and local_median > 0
-                and dur > 1.5 * local_median
-            )
-        )
-        ppg_available, ppg_consistent, expected_delay, ppg_missed_raw = ppg_interval(
-            peaks, i, fs, p, ppg_info, hard_signal, valid_set, run_a, run_b
-        )
-        ppg_missed = bool(ppg_missed_raw and suspicious)
-        candidates: list[dict[str, Any]] = []
-        if suspicious:
-            candidates = _internal_candidates(
-                x2,
-                s,
-                e,
-                fs,
-                p,
-                ecg_f,
-                template,
-                other_peaks,
-                ppg_info,
-                expected_delay if ppg_available else None,
-                scales[i],
-            )
-        strong_candidates = [c for c in candidates if c["strong"]]
-        weak_candidates = [c for c in candidates if not c["strong"]]
-        best_candidate = (
-            max(candidates, key=lambda c: c["score"]) if candidates else None
-        )
-
-        extra_flag = False
-        extra_score: float | None = None
-        extra_sample: int | None = None
-        for j in (i, i + 1):
-            flag, shape = _is_extra_peak(
-                j,
-                peaks,
-                durations,
-                valid_set,
-                local_median,
-                p,
-                legacy_sc,
-                legacy_reasons,
-            )
-            if flag:
-                extra_flag = True
-                extra_score = shape
-                extra_sample = int(peaks[j])
-                break
-
-        edge_margin = int(round(float(p["edge_margin_s"]) * fs))
-        edge_peak = bool(s < edge_margin or e > n - 1 - edge_margin)
-
-        if legacy_reasons[i] in ("incomplete", "too_few_beats") or legacy_reasons[
-            i + 1
-        ] in ("incomplete", "too_few_beats"):
-            legacy_score: float | None = None
-        else:
-            legacy_score = float(min(legacy_sc[i], legacy_sc[i + 1]))
-
-        reasons: list[str] = list(hard_reasons[i])
-        if near_double:
-            reasons.append("near_double_rr")
-        if detector_disagreement:
-            reasons.append("detector_disagreement")
-        if neighbor_deficit and long_rr:
-            reasons.append("neighbor_deficit")
-        if short_pair_sum is not None:
-            reasons.append("short_pair_sum")
-        if strong_candidates:
-            reasons.append("internal_candidate")
-        elif weak_candidates:
-            reasons.append("weak_internal_candidate")
-        if extra_flag:
-            reasons.append("extra_peak")
-        if ppg_available:
-            if ppg_consistent is False:
-                reasons.append("ppg_inconsistent")
-            if ppg_missed and not strong_candidates:
-                reasons.append("ppg_missed_pulse")
-        if edge_peak:
-            reasons.append("edge_peak")
-        if legacy_score is not None and legacy_score < float(p["reject_threshold"]):
-            reasons.append("low_shape_score")
-
-        signal_score = 0.0 if hard_reasons[i] else 1.0
-        rhythm_score = 1.0
-        if (
-            near_double
-            or detector_disagreement
-            or short_pair_sum is not None
-            or (neighbor_deficit and long_rr)
-        ):
-            rhythm_score = 0.5
-        candidate_score = (
-            0.0 if strong_candidates else (0.5 if weak_candidates else 1.0)
-        )
-        extra_component = 0.0 if extra_flag else 1.0
-        ppg_score = 1.0
-        if ppg_available and ppg_consistent is False:
-            ppg_score = 0.5
-        if ppg_available and ppg_missed and not strong_candidates:
-            ppg_score = min(ppg_score, 0.5)
-        edge_score = 0.5 if edge_peak else 1.0
-        if legacy_score is None:
-            # Нет оценки формы: не подменяем её максимальной уверенностью.
-            score: float | None = None
-        else:
-            score = float(
-                np.clip(
-                    min(
-                        signal_score,
-                        rhythm_score,
-                        candidate_score,
-                        extra_component,
-                        ppg_score,
-                        legacy_score,
-                        edge_score,
-                    ),
-                    0.0,
-                    1.0,
-                )
-            )
-        ppg_alert = bool(
-            ppg_available
-            and (ppg_consistent is False or (ppg_missed and not strong_candidates))
-        )
-
-        features = IntervalFeatures(
-            start=s,
-            end=e,
-            duration_s=float(dur),
-            longest_equal_s=sig_feats[i]["longest_equal_s"],
-            longest_equal_fraction=sig_feats[i]["longest_equal_fraction"],
-            longest_near_constant_s=sig_feats[i]["longest_near_constant_s"],
-            low_variability_s=sig_feats[i]["low_variability_s"],
-            saturation_fraction=sig_feats[i]["saturation_fraction"],
-            local_median_rr_s=local_median,
-            local_mad_rr_s=local_mad,
-            neighbor_count=neighbor_count,
-            rr_ratio_to_median=ratio,
-            near_double_rr=near_double,
-            short_pair_sum_s=short_pair_sum,
-            detector_disagreement=detector_disagreement,
-            internal_candidates=len(strong_candidates),
-            extra_peak_score=extra_score,
-            ppg_requested=requested,
-            ppg_available=ppg_available,
-            ppg_consistent=ppg_consistent,
-            extra={
-                "flat_start": (
-                    s + sig_feats[i]["flat_start"]
-                    if sig_feats[i]["longest_equal_s"] > 0
-                    else None
-                ),
-                "flat_end": (
-                    s + sig_feats[i]["flat_end"]
-                    if sig_feats[i]["longest_equal_s"] > 0
-                    else None
-                ),
-                "near_constant_start": (
-                    s + sig_feats[i]["near_constant_start"]
-                    if sig_feats[i]["longest_near_constant_s"] > 0
-                    else None
-                ),
-                "near_constant_end": (
-                    s + sig_feats[i]["near_constant_end"]
-                    if sig_feats[i]["longest_near_constant_s"] > 0
-                    else None
-                ),
-                "low_variability_start": (
-                    s + sig_feats[i]["low_variability_start"]
-                    if sig_feats[i]["low_variability_s"] > 0
-                    else None
-                ),
-                "low_variability_end": (
-                    s + sig_feats[i]["low_variability_end"]
-                    if sig_feats[i]["low_variability_s"] > 0
-                    else None
-                ),
-                "saturation_duration_s": sig_feats[i]["saturation_duration_s"],
-                "saturation_start": (
-                    s + sig_feats[i]["saturation_start"]
-                    if sig_feats[i]["saturation_duration_s"] > 0
-                    else None
-                ),
-                "saturation_end": (
-                    s + sig_feats[i]["saturation_end"]
-                    if sig_feats[i]["saturation_duration_s"] > 0
-                    else None
-                ),
-                "neighbor_deficit": neighbor_deficit,
-                "long_rr": long_rr,
-                "internal_candidate_score": (
-                    float(best_candidate["score"]) if best_candidate else None
-                ),
-                "internal_candidate_sample": (
-                    int(best_candidate["sample"]) if best_candidate else None
-                ),
-                "weak_internal_candidates": len(weak_candidates),
-                "extra_peak": extra_flag,
-                "extra_peak_sample": extra_sample,
-                "edge_peak": edge_peak,
-                "ppg_requested": requested,
-                "ppg_alert": ppg_alert,
-                "ppg_delay_s": expected_delay,
-                "ppg_missed_pulse": ppg_missed,
-                "ppg_assigned_fraction": float(ppg_info["assigned_fraction"]),
-                "ppg_delay_consistency": float(ppg_info["delay_consistency"]),
-                "ppg_delay_mad_s": ppg_info["delay_mad_s"],
-                "ppg_sign": int(ppg_info["sign"]),
-                "ppg_reason": str(ppg_info["reason"]),
-                "legacy_reasons": "|".join(
-                    [str(legacy_reasons[i]), str(legacy_reasons[i + 1])]
-                ),
-                "scale": float(scales[i]),
-            },
-        )
+        ctx = _rr_context(inputs, i)
+        facts = _interval_facts(inputs, i, ctx)
+        reasons, score, ppg_alert = _interval_verdict(inputs, i, ctx, facts)
+        features = _interval_features(inputs, i, ctx, facts, ppg_alert)
         core.append(
             _CoreInterval(
-                start=s,
-                end=e,
-                duration_s=float(dur),
+                start=int(peaks[i]),
+                end=int(peaks[i + 1]),
+                duration_s=float(durations[i]),
                 features=features,
-                legacy_score=legacy_score,
-                reasons=_dedupe(reasons),
+                legacy_score=facts.legacy_score,
+                reasons=reasons,
                 score=score,
                 ppg_requested=requested,
-                ppg_available=ppg_available,
+                ppg_available=facts.ppg_available,
                 version="v2",
             )
         )

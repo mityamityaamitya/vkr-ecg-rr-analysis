@@ -214,6 +214,63 @@ def test_rejection_reason():
     assert decision(4, sc, reasons, 0.65) == "accept"
 
 
+def test_rejection_tie_prefers_left_peak():
+    from vkr.rejection import decision
+
+    sc = np.array([0.5, 0.5, 0.6, 0.4])
+    reasons = np.array(["template", "template", "roughness", "amplitude"])
+    # Равные баллы: причина отказа относится к левому пику.
+    assert decision(0, sc, reasons, 0.65) == "left_template"
+    # Меньший балл справа: причина относится к правому пику.
+    assert decision(2, sc, reasons, 0.65) == "right_amplitude"
+
+
+def test_rejection_pulse_delay_penalty():
+    from vkr.rejection import assess
+
+    fs = 100
+    x, peaks = artificial(fs, 30)
+    t = np.arange(len(x))
+    ppg = np.zeros(len(x))
+    for k, p in enumerate(peaks):
+        delay = 0.45 if 5 <= k < 10 else 0.25
+        ppg += np.exp(-0.5 * ((t - (p + delay * fs)) / (0.05 * fs)) ** 2)
+    x2 = np.column_stack([x[:, 0], ppg])
+    base, base_reasons = assess(x2, peaks, fs, False)
+    sc, reasons = assess(x2, peaks, fs, True)
+    late = np.array([str(r).endswith("+pulse_delay") for r in reasons])
+    assert late.tolist() == [5 <= k < 10 for k in range(len(peaks))]
+    np.testing.assert_allclose(sc[late], base[late] * 0.85)
+    assert all(
+        str(r) == f"{b}+pulse_delay" for r, b in zip(reasons[late], base_reasons[late])
+    )
+    np.testing.assert_allclose(sc[~late], base[~late])
+    assert reasons[~late].tolist() == base_reasons[~late].tolist()
+
+
+def test_rejection_incomplete_and_too_few_beats():
+    from vkr.rejection import assess, decision
+
+    fs = 100
+    x = np.zeros((1000, 1))
+    # Пик 5 ближе 0.12 с к краю, остальных двух мало для шаблона.
+    peaks = np.array([5, 200, 500])
+    sc, reasons = assess(x, peaks, fs, False)
+    assert reasons.tolist() == ["incomplete", "too_few_beats", "too_few_beats"]
+    assert (sc == 0).all()
+    assert decision(0, sc, reasons, 0.65) == "left_incomplete"
+    assert decision(1, sc, reasons, 0.65) == "left_too_few_beats"
+
+    # Комплекс с NaN исключается из шаблона и остаётся incomplete.
+    y, peaks_nan = artificial(fs, 30)
+    y = y.copy()
+    y[peaks_nan[5] + 1, 0] = np.nan
+    sc_nan, reasons_nan = assess(y, peaks_nan, fs, False)
+    assert reasons_nan[5] == "incomplete"
+    assert sc_nan[5] == 0
+    assert reasons_nan[4] == "template" and sc_nan[4] > 0
+
+
 def test_offline_artifacts(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(data, "ROOT", tmp_path)

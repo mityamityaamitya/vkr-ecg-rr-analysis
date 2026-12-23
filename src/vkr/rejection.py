@@ -57,51 +57,70 @@ def resolve_rejection_mode(mode: str) -> str:
 
 def assess(x: np.ndarray, peaks: np.ndarray, fs: int, ppg_ok: bool):
     """Сходство с медианным комплексом, локальная ВЧ составляющая и задержка PPG."""
-    r = int(0.12 * fs)
-    values = np.zeros(len(peaks))
+    half_window = int(0.12 * fs)
+    scores = np.zeros(len(peaks))
     reasons = np.full(len(peaks), "incomplete", dtype="<U32")
-    inside = np.flatnonzero((peaks >= r) & (peaks < len(x) - r))
-    beats = x[peaks[inside, None] + np.arange(-r, r), 0]
-    good = np.isfinite(beats).all(1)
-    inside = inside[good]
-    beats = beats[good]
+    inside = np.flatnonzero((peaks >= half_window) & (peaks < len(x) - half_window))
+    beats = x[peaks[inside, None] + np.arange(-half_window, half_window), 0]
+    finite_beats = np.isfinite(beats).all(1)
+    inside = inside[finite_beats]
+    beats = beats[finite_beats]
     if len(beats) < 3:
         reasons[inside] = "too_few_beats"
-        return values, reasons
+        return scores, reasons
     beats -= beats.mean(1, keepdims=True)
     template = np.median(beats, axis=0)
-    corr = (
+
+    # 1. Сходство каждого комплекса с медианным шаблоном.
+    template_similarity = (
         beats
         @ template
         / (np.linalg.norm(beats, axis=1) * np.linalg.norm(template) + 1e-12)
     )
-    rough = np.std(np.diff(beats, n=2), axis=1) / (beats.std(1) + 1e-12)
+    shape_score = np.clip(template_similarity, 0, 1)
+
+    # 2. Гладкость: доля локальной ВЧ составляющей (вторая разность).
+    roughness = np.std(np.diff(beats, n=2), axis=1) / (beats.std(1) + 1e-12)
+    smoothness_score = np.clip(1.2 - 0.45 * roughness, 0, 1)
+
+    # 3. Амплитуда относительно медианы по записи.
     amplitude = beats.std(1)
-    ratio = amplitude / (np.median(amplitude) + 1e-12)
-    shape = np.clip(corr, 0, 1)
-    smooth = np.clip(1.2 - 0.45 * rough, 0, 1)
-    scale = np.minimum.reduce([np.ones_like(ratio), ratio * 3, 3 / (ratio + 1e-12)])
-    values[inside] = shape * smooth * scale
-    factors = np.stack([shape, smooth, scale])
+    amplitude_ratio = amplitude / (np.median(amplitude) + 1e-12)
+    amplitude_scale = np.minimum.reduce(
+        [
+            np.ones_like(amplitude_ratio),
+            amplitude_ratio * 3,
+            3 / (amplitude_ratio + 1e-12),
+        ]
+    )
+
+    scores[inside] = shape_score * smoothness_score * amplitude_scale
+    factors = np.stack([shape_score, smoothness_score, amplitude_scale])
     reasons[inside] = np.array(["template", "roughness", "amplitude"])[
         factors.argmin(0)
     ]
+
+    # 4. Поправка по задержке пульсовой волны относительно пиков ЭКГ.
     if x.shape[1] > 1 and ppg_ok:
-        y = filtered(x[:, 1], fs, [0.5, 6])
-        pulses = signal.find_peaks(y, distance=0.30 * fs, prominence=0.45 * np.std(y))[
-            0
-        ]
-        if len(pulses):
-            delay = (
-                np.r_[pulses, len(y) + fs][np.searchsorted(pulses, peaks + 0.10 * fs)]
+        ppg_filtered = filtered(x[:, 1], fs, [0.5, 6])
+        pulse_peaks = signal.find_peaks(
+            ppg_filtered,
+            distance=0.30 * fs,
+            prominence=0.45 * np.std(ppg_filtered),
+        )[0]
+        if len(pulse_peaks):
+            pulse_delay_s = (
+                np.r_[pulse_peaks, len(ppg_filtered) + fs][
+                    np.searchsorted(pulse_peaks, peaks + 0.10 * fs)
+                ]
                 - peaks
             ) / fs
-            valid = delay[delay < 0.6]
-            if len(valid) >= len(peaks) * 0.6:
-                late = abs(delay - np.median(valid)) > 0.12
-                values[late] *= 0.85
-                reasons[late] = np.char.add(reasons[late], "+pulse_delay")
-    return values, reasons
+            valid_delays = pulse_delay_s[pulse_delay_s < 0.6]
+            if len(valid_delays) >= len(peaks) * 0.6:
+                late_peaks = abs(pulse_delay_s - np.median(valid_delays)) > 0.12
+                scores[late_peaks] *= 0.85
+                reasons[late_peaks] = np.char.add(reasons[late_peaks], "+pulse_delay")
+    return scores, reasons
 
 
 def scores(x: np.ndarray, peaks: np.ndarray, fs: int, ppg_ok: bool) -> np.ndarray:
@@ -110,6 +129,7 @@ def scores(x: np.ndarray, peaks: np.ndarray, fs: int, ppg_ok: bool) -> np.ndarra
 
 def decision(i: int, sc: np.ndarray, reasons: np.ndarray, threshold: float) -> str:
     """Для отказа указывает слабейший пик и фактор с наименьшим множителем."""
+    # Для RR берётся меньший из двух баллов; при равенстве — левый пик (j = i).
     j = i if sc[i] <= sc[i + 1] else i + 1
     if sc[j] >= threshold:
         return "accept"

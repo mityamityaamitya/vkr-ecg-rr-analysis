@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from vkr.decision import (
@@ -187,6 +188,105 @@ def test_assess_intervals_multi_matches_direct_calls():
     # Пики и признаки не меняются между порогами.
     assert [r.start for r in multi[0.5]] == [r.start for r in multi[0.75]]
     assert [r.end for r in multi[0.5]] == [r.end for r in multi[0.75]]
+
+
+def test_assess_intervals_multi_ppg_influenced_depends_on_threshold():
+    fs = 100
+    x, truth = artificial(fs, 30)
+    rng = np.random.default_rng(0)
+    ecg = x[:, 0] + 0.05 * rng.standard_normal(len(x))
+    t = np.arange(len(x))
+    ppg = np.zeros(len(x))
+    for k, peak in enumerate(truth):
+        delay = 0.45 if 5 <= k < 10 else 0.25
+        ppg += np.exp(-0.5 * ((t - (peak + delay * fs)) / (0.05 * fs)) ** 2)
+    data = np.column_stack([ecg, ppg])
+    thresholds = (0.6, 0.95)
+    multi_ppg = assess_intervals_multi(data, truth, fs, C2, thresholds, ppg_ok=True)
+    multi_ecg = assess_intervals_multi(data, truth, fs, C2, thresholds, ppg_ok=False)
+
+    def check_all_intervals(threshold):
+        """Флаг влияния PPG на каждом интервале равен смене метки относительно ЭКГ."""
+        ppg_results = multi_ppg[threshold]
+        ecg_results = multi_ecg[threshold]
+        assert len(ppg_results) == len(ecg_results)
+        for r_ppg, r_ecg in zip(ppg_results, ecg_results):
+            assert (r_ppg.start, r_ppg.end) == (r_ecg.start, r_ecg.end)
+            expected = r_ppg.decision.label != r_ecg.decision.label
+            if not r_ppg.ppg_available:
+                assert expected is False, "флаг без локальной PPG невозможен"
+            assert r_ppg.ppg_influenced == expected
+            assert r_ppg.decision.ppg_influenced == expected
+            assert r_ppg.features.ppg_influenced == expected
+            assert r_ecg.ppg_influenced is False
+            assert r_ecg.decision.ppg_influenced is False
+            assert r_ecg.features.ppg_influenced is False
+        return ppg_results
+
+    at_06 = check_all_intervals(0.6)
+    at_095 = check_all_intervals(0.95)
+
+    # 0.60: ЭКГ приняла бы интервал, PPG переводит его в review — флаг влияния есть.
+    # 0.95: ЭКГ сама уходит в review, метка не меняется — флаг сбрасывается.
+    influenced = [r for r in at_06 if r.ppg_influenced]
+    assert influenced, "нет интервала, где PPG влияет при 0.60"
+    rr_pairs = set(zip(truth[:-1], truth[1:]))
+    for r in influenced:
+        assert (r.start, r.end) in rr_pairs
+        assert r.decision.label == "review"
+        assert "ppg_inconsistent" in r.decision.reasons
+    by_start_095 = {r.start: r for r in at_095}
+    reset = [r for r in influenced if not by_start_095[r.start].ppg_influenced]
+    assert reset, "нет интервала, где флаг влияния сбрасывается при 0.95"
+    for r in reset:
+        unchanged = by_start_095[r.start]
+        assert (unchanged.start, unchanged.end) == (r.start, r.end)
+        assert unchanged.decision.label == "review"
+
+
+def test_zero_score_is_not_none():
+    params = {"accept_threshold": 0.75, "reject_threshold": 0.35}
+    zero = decide_from_features((), 0.0, params)
+    assert zero.label == "reject"
+    assert zero.score == 0.0
+    assert zero.reasons == ()
+
+    missing = decide_from_features((), None, params)
+    assert missing.label == "review"
+    assert missing.score is None
+    assert INSUFFICIENT_CONTEXT in missing.reasons
+
+
+@pytest.mark.parametrize("reason", sorted(HARD_REASONS))
+def test_every_hard_reason_rejects(reason):
+    params = {"accept_threshold": 0.75, "reject_threshold": 0.35}
+    decision = decide_from_features((reason,), 0.99, params)
+    assert decision.label == "reject"
+    assert decision.reasons == (reason,)
+
+
+@pytest.mark.parametrize("reason", sorted(REVIEW_REASONS - {BORDERLINE_REASON}))
+def test_every_review_reason_reviews(reason):
+    params = {"accept_threshold": 0.75, "reject_threshold": 0.35}
+    decision = decide_from_features((reason,), 0.99, params)
+    assert decision.label == "review"
+    assert decision.reasons == (reason,)
+
+
+def test_reason_order_preserved():
+    params = {"accept_threshold": 0.75, "reject_threshold": 0.35}
+    # Дубли причин убираются с сохранением исходного порядка.
+    decision = decide_from_features(
+        ("low_shape_score", "near_double_rr", "low_shape_score"), 0.5, params
+    )
+    assert decision.label == "review"
+    assert decision.reasons == ("low_shape_score", "near_double_rr")
+
+    # borderline_score добавляется в конец, когда до сравнения с порогами доходит:
+    # причина вне HARD/REVIEW не переводит решение в reject/review сама по себе.
+    borderline = decide_from_features(("custom_reason", "custom_reason"), 0.5, params)
+    assert borderline.label == "review"
+    assert borderline.reasons == ("custom_reason", BORDERLINE_REASON)
 
 
 @pytest.mark.parametrize("score", [float("nan"), float("inf"), float("-inf")])
