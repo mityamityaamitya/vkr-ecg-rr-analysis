@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from vkr.config import validate_config
 from vkr.decision import decide_historical_lowered
 from vkr.evaluation_v2 import metrics_from_counts
+from vkr.interval_rejection import assess_intervals_multi, rejection_params
 from vkr.next_eval import (
     MODES,
     canonical_mode,
@@ -803,3 +807,601 @@ def test_run_dir_allows_new_stage_only(tmp_path):
     for run_id in ("run", "../run", ".", ""):
         with pytest.raises(SystemExit):
             runner._prepare_run_dir(tmp_path, run_id, force=False, stage="synthetic")
+
+
+def test_assess_by_end_and_interval_scores_fallback(monkeypatch):
+    runner = _load_script("run_next.py")
+    fs = 100
+    x, truth = make_regular_ecg(fs, 10, 75, seed=1)
+    core, by_end_ecg, by_end_ppg = runner._assess_by_end(
+        x, truth, fs, CONFIG, other_peaks=None, ppg_ok=False
+    )
+    assert by_end_ppg is by_end_ecg
+    assert list(by_end_ecg) == [int(item.end) for item in core]
+    ends = [int(item.end) for item in core][:2] + [10**9]
+    scores = runner._interval_scores(ends, by_end_ecg, by_end_ppg, ppg_ok=False)
+    assert scores.reasons_ecg[-1] == ("insufficient_context",)
+    assert scores.scores_ecg[-1] is None
+    assert scores.reasons_ppg[-1] == ("insufficient_context",)
+    assert scores.scores_ppg[-1] is None
+    assert scores.ppg_available_flags == [False] * len(ends)
+    # Второй детектор передаётся как есть: пустой массив и None различаются.
+    passed = []
+    original = runner._assess_core
+
+    def spy(*args, **kwargs):
+        passed.append(kwargs["other_peaks"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "_assess_core", spy)
+    empty = np.array([], dtype=int)
+    runner._assess_by_end(x, truth, fs, CONFIG, other_peaks=empty, ppg_ok=False)
+    runner._assess_by_end(x, truth, fs, CONFIG, other_peaks=None, ppg_ok=False)
+    assert passed[0] is empty
+    assert passed[1] is None
+
+
+def test_labels_by_stage_matches_direct_calls():
+    runner = _load_script("run_next.py")
+    scores = runner._IntervalScores(
+        reasons_ecg=[(), ("borderline_score",), ("internal_candidate",), ()],
+        scores_ecg=[0.80, 0.70, 0.40, 0.80],
+        reasons_ppg=[(), ("borderline_score",), ("internal_candidate",), ()],
+        scores_ppg=[0.85, 0.66, 0.40, 0.62],
+        ppg_available_flags=[True, True, False, True],
+    )
+    legacy = [0.9, 0.6, 0.3, 0.9]
+    grid = [0.6, 0.65, 0.75]
+    for ppg_ok in (False, True):
+        labels = runner._labels_by_stage(scores, legacy, PARAMS, grid, ppg_ok=ppg_ok)
+        assert list(labels) == [
+            ("no_rejection", 0.0),
+            ("legacy", 0.6),
+            ("legacy", 0.65),
+            ("legacy", 0.75),
+            ("v2_ecg", 0.6),
+            ("v2_ecg", 0.65),
+            ("v2_ecg", 0.75),
+            ("v2_ppg", 0.6),
+            ("v2_ppg", 0.65),
+            ("v2_ppg", 0.75),
+            ("v2_auto", 0.6),
+            ("v2_auto", 0.65),
+            ("v2_auto", 0.75),
+        ]
+        reasons_v2 = scores.reasons_ppg if ppg_ok else scores.reasons_ecg
+        scores_v2 = scores.scores_ppg if ppg_ok else scores.scores_ecg
+        base_auto = labels_for_mode_threshold(
+            "v2_auto",
+            reasons_v2,
+            scores_v2,
+            PARAMS,
+            0.75,
+            ppg_requested=ppg_ok,
+            ppg_available=ppg_ok,
+            ppg_influenced=ppg_ok,
+        )
+        for t in grid:
+            assert list(labels[("legacy", t)]) == list(
+                labels_for_mode_threshold(
+                    "legacy", scores.reasons_ecg, legacy, PARAMS, t
+                )
+            )
+            assert list(labels[("v2_ecg", t)]) == list(
+                labels_for_mode_threshold(
+                    "v2_ecg", scores.reasons_ecg, scores.scores_ecg, PARAMS, t
+                )
+            )
+            assert list(labels[("v2_ppg", t)]) == list(
+                labels_for_mode_threshold(
+                    "v2_ppg",
+                    scores.reasons_ppg,
+                    scores.scores_ppg,
+                    PARAMS,
+                    t,
+                    ppg_requested=True,
+                    ppg_available=ppg_ok,
+                    ppg_influenced=ppg_ok,
+                )
+            )
+            assert list(labels[("v2_auto", t)]) == list(
+                labels_for_mode_threshold(
+                    "v2_auto",
+                    reasons_v2,
+                    scores_v2,
+                    PARAMS,
+                    t,
+                    base_labels=base_auto,
+                    ppg_requested=ppg_ok,
+                    ppg_available=ppg_ok,
+                    ppg_influenced=ppg_ok,
+                )
+            )
+    # При доступном PPG четвёртый интервал (ЭКГ 0,80, PPG 0,62) уходит в review.
+    labels_ppg = runner._labels_by_stage(scores, legacy, PARAMS, grid, ppg_ok=True)
+    assert labels_ppg[("v2_ecg", 0.65)][3] == "accept"
+    assert labels_ppg[("v2_ppg", 0.65)][3] == "review"
+    assert labels_ppg[("v2_auto", 0.65)][3] == "review"
+    # При недоступном PPG окно by_end_ppg = by_end_ecg: причины и баллы PPG
+    # совпадают с ЭКГ, и v2_ppg/v2_auto возвращаются к решению по ЭКГ.
+    fallback = runner._IntervalScores(
+        reasons_ecg=scores.reasons_ecg,
+        scores_ecg=scores.scores_ecg,
+        reasons_ppg=scores.reasons_ecg,
+        scores_ppg=scores.scores_ecg,
+        ppg_available_flags=[False, False, False, False],
+    )
+    labels_fallback = runner._labels_by_stage(
+        fallback, legacy, PARAMS, grid, ppg_ok=False
+    )
+    assert labels_fallback[("v2_ppg", 0.65)][3] == "accept"
+    assert labels_fallback[("v2_auto", 0.65)][3] == "accept"
+    assert list(labels_fallback[("v2_ppg", 0.65)]) == list(
+        labels_fallback[("v2_ecg", 0.65)]
+    )
+
+
+def test_labels_by_stage_ppg_fallback_when_unavailable():
+    runner = _load_script("run_next.py")
+    reasons = [(), ("borderline_score",), ("internal_candidate",)]
+    scores = [0.80, 0.70, 0.40]
+    interval_scores = runner._IntervalScores(
+        reasons_ecg=reasons,
+        scores_ecg=scores,
+        reasons_ppg=reasons,
+        scores_ppg=scores,
+        ppg_available_flags=[False, False, False],
+    )
+    grid = [0.6, 0.65, 0.75]
+    labels = runner._labels_by_stage(
+        interval_scores, [0.9, 0.6, 0.3], PARAMS, grid, ppg_ok=False
+    )
+    for t in grid:
+        assert list(labels[("v2_ppg", t)]) == list(labels[("v2_ecg", t)])
+        assert (
+            runner._ppg_changes(
+                labels[("v2_ecg", t)],
+                labels[("v2_ppg", t)],
+                [False, False, False],
+            )
+            == 0
+        )
+
+
+def test_chunk_ends_half_open_boundary():
+    runner = _load_script("run_next.py")
+    core = [SimpleNamespace(end=end) for end in (90, 100, 110, 200)]
+    # Правый пик на границе принадлежит следующему блоку.
+    assert runner._chunk_ends(core, 100, 200) == [100, 110]
+
+
+def test_select_window_peaks_control_ppg_and_cache(monkeypatch):
+    runner = _load_script("run_next.py")
+    y = np.zeros((100, 2))
+    calls = []
+
+    def fake_detect(signal, fs, method):
+        calls.append(method)
+        if method == "xqrs":
+            return np.array([10, 50, 90])
+        return np.array([12, 52, 92])
+
+    monkeypatch.setattr(runner, "detect", fake_detect)
+    clean_peaks: dict[str, np.ndarray] = {}
+    ecg_cache: dict = {}
+    control = runner._WindowVariant(
+        kind="control", variant="control", target="ecg", level=0.0
+    )
+    peaks = runner._select_window_peaks(y, 100, control, clean_peaks, ecg_cache)
+    assert set(clean_peaks) == {"xqrs", "neurokit"}
+    assert np.array_equal(clean_peaks["xqrs"], peaks["xqrs"])
+    assert clean_peaks["xqrs"] is not peaks["xqrs"]
+    ppg = runner._WindowVariant(
+        kind="contact", variant="dropout", target="ppg", level=0.25
+    )
+    calls.clear()
+    peaks_ppg = runner._select_window_peaks(y, 100, ppg, clean_peaks, ecg_cache)
+    assert calls == []
+    assert np.array_equal(peaks_ppg["xqrs"], clean_peaks["xqrs"])
+    assert peaks_ppg["xqrs"] is not clean_peaks["xqrs"]
+    ecg_cache[("contact", 0.25, "dropout")] = (
+        y[:, 0].copy(),
+        {"xqrs": np.array([1, 2]), "neurokit": np.array([3, 4])},
+        {},
+    )
+    both = runner._WindowVariant(
+        kind="contact", variant="dropout", target="both", level=0.25
+    )
+    peaks_both = runner._select_window_peaks(y, 100, both, clean_peaks, ecg_cache)
+    assert calls == []
+    assert np.array_equal(peaks_both["xqrs"], np.array([1, 2]))
+
+
+def test_window_main_rows_order_and_columns():
+    runner = _load_script("run_next.py")
+    fs = 100
+    x, truth = make_regular_ecg(fs, 10, 75, seed=3)
+    y = np.column_stack([x[:, 0], x[:, 0]])
+    peaks = {"xqrs": truth, "neurokit": truth}
+    clean_peaks = {"xqrs": truth.copy(), "neurokit": truth.copy()}
+    grid = [0.6, 0.65, 0.75]
+    result = runner._evaluate_window_method(
+        "neurokit", y, peaks, clean_peaks, fs, CONFIG, PARAMS, grid, ppg_ok=False
+    )
+    meta = {
+        "patient": "p1",
+        "record": "r1",
+        "split": "dev",
+        "third": "1",
+        "category": "contact",
+        "segment": "s1",
+        "start": "0",
+    }
+    variant = runner._WindowVariant(
+        kind="control", variant="control", target="ecg", level=0.0
+    )
+    rows = runner._window_main_rows(meta, "r1_s1_0", fs, variant, result, CONFIG)
+    assert [(r["mode"], r["threshold"]) for r in rows] == [
+        ("no_rejection", 0.0),
+        ("legacy", 0.65),
+        ("v2_ecg", 0.65),
+        ("v2_ppg", 0.65),
+        ("v2_auto", 0.65),
+    ]
+    assert list(rows[0])[:16] == [
+        "window_id",
+        "patient",
+        "record",
+        "split",
+        "third",
+        "category",
+        "segment",
+        "start",
+        "fs",
+        "kind",
+        "variant",
+        "target",
+        "level",
+        "method",
+        "mode",
+        "threshold",
+    ]
+    assert rows[0]["in_overall_ecg"] is True
+    assert rows[0]["ppg_interval_count"] == 0
+    assert rows[0]["n_intervals"] == result.n_intervals
+    assert result.n_intervals > 0
+
+
+def test_window_accumulates_060_and_writes_065_diagnostics():
+    runner = _load_script("run_next.py")
+    fs = 100
+    x, truth = make_regular_ecg(fs, 10, 75, seed=3)
+    p = int(truth[4])
+    x[p - 12 : p + 12, 0] *= 0.194
+    y = np.column_stack([x[:, 0], x[:, 0]])
+    peaks = {"xqrs": truth, "neurokit": truth}
+    clean_peaks = {"xqrs": truth.copy(), "neurokit": truth.copy()}
+    grid = [float(v) for v in CONFIG["threshold_grid"]]
+    params = rejection_params(CONFIG)
+    result = runner._evaluate_window_method(
+        "neurokit", y, peaks, clean_peaks, fs, CONFIG, params, grid, ppg_ok=False
+    )
+    direct = assess_intervals_multi(
+        y, truth, fs, CONFIG, [0.60, 0.65], other_peaks=truth, ppg_ok=False
+    )
+    direct_issued = {
+        t: sum(1 for item in items if item.decision.label == "accept")
+        for t, items in direct.items()
+    }
+    acc: dict = {}
+    meta = {
+        "patient": "p1",
+        "record": "r1",
+        "split": "dev",
+        "third": "1",
+        "category": "contact",
+        "segment": "s1",
+        "start": "0",
+    }
+    variant = runner._WindowVariant(
+        kind="control", variant="control", target="ecg", level=0.0
+    )
+    runner._accumulate_window_method(acc, meta, "r1_s1_0", variant, result, CONFIG)
+    rows = runner._mimic_aggregate_rows(
+        acc,
+        [
+            "split",
+            "patient",
+            "record",
+            "category",
+            "kind",
+            "variant",
+            "target",
+            "level",
+            "method",
+            "mode",
+            "threshold",
+            "version",
+            "rejection_mode",
+            "ppg_mode",
+        ],
+    )
+    issued = {
+        float(r["threshold"]): int(r["count_issued"])
+        for r in rows
+        if r["method"] == "neurokit" and r["mode"] == "v2_ecg"
+    }
+    assert 0.60 in issued
+    assert issued[0.60] == direct_issued[0.60]
+    assert issued[0.65] == direct_issued[0.65]
+    main_rows = runner._window_main_rows(meta, "r1_s1_0", fs, variant, result, CONFIG)
+    assert [(r["mode"], r["threshold"]) for r in main_rows] == [
+        ("no_rejection", 0.0),
+        ("legacy", 0.65),
+        ("v2_ecg", 0.65),
+        ("v2_ppg", 0.65),
+        ("v2_auto", 0.65),
+    ]
+    v2_ecg = next(r for r in main_rows if r["mode"] == "v2_ecg")
+    assert int(v2_ecg["count_issued"]) == direct_issued[0.65]
+
+
+def _long_segment_job(tmp_path, truth, *, offset=5000, n=1000, fs=100, scores=None):
+    if scores is None:
+        scores = ["0.9"] * len(truth)
+    assert len(scores) == len(truth)
+    stream = tmp_path / "s1.csv.gz"
+    with gzip.open(stream, "wt", newline="") as out:
+        writer = csv.DictWriter(out, fieldnames=["method", "sample", "score"])
+        writer.writeheader()
+        for method in ("xqrs", "neurokit"):
+            for sample, score in zip(truth, scores):
+                writer.writerow(
+                    {"method": method, "sample": int(sample) + offset, "score": score}
+                )
+    seg = {
+        "fs": str(fs),
+        "n": str(n),
+        "offset": str(offset),
+        "segment": "s1",
+        "record": "r1",
+        "patient": "p000107",
+        "path": str(tmp_path / "signal.npy"),
+    }
+    return seg
+
+
+def _run_long_segment(monkeypatch, tmp_path, truth, scores=None, *, chunk_s=2.9):
+    # Пики make_regular_ecg(fs=100, 10, 75) идут с шагом 80 от 50:
+    # 50, 130, 210, 290, ... При chunk_s=2.9 (chunk_n=290) граница блока
+    # приходится ровно на пик 290, а пары 210->290, 530->610, 850->930
+    # проходят через стыки; контекст 1 с (100 отсчётов) держит левый пик
+    # пары в окне чтения.
+    runner = _load_script("run_next.py")
+    fs = 100
+    x, _ = make_regular_ecg(fs, 10, 75, seed=4)
+    y = np.column_stack([x[:, 0], x[:, 0]])
+    monkeypatch.setattr(
+        runner, "read", lambda path, start, stop, channels: y[start:stop]
+    )
+    monkeypatch.setattr(
+        runner, "quality", lambda *args, **kwargs: {"category": "noisy"}
+    )
+
+    def fake_core(signal, peaks, fs_, config, **kwargs):
+        items = [
+            SimpleNamespace(
+                end=int(peaks[i + 1]),
+                reasons=(),
+                score=0.9,
+                ppg_available=False,
+                legacy_score=None,
+            )
+            for i in range(len(peaks) - 1)
+        ]
+        return items, None
+
+    monkeypatch.setattr(runner, "_assess_core", fake_core)
+    seg = _long_segment_job(tmp_path, truth, scores=scores)
+    return runner.long_process_segment(
+        (seg, CONFIG, str(tmp_path), [0.65, 0.75], chunk_s, 1)
+    )
+
+
+def _legacy_scores(truth):
+    cycle = ["0.9", "0.7", "0.5", ""]
+    return [cycle[(j - 1) % 4] for j in range(len(truth))]
+
+
+def test_long_segment_boundary_offset_and_no_double_count(monkeypatch, tmp_path):
+    fs = 100
+    x, truth = make_regular_ecg(fs, 10, 75, seed=4)
+    result = _run_long_segment(monkeypatch, tmp_path, truth, _legacy_scores(truth))
+    assert result["skipped"] == ""
+    rows = {
+        (r["method"], r["mode"], r["threshold"]): r
+        for r in result["rows"]
+        if r["method"] == "xqrs"
+    }
+    no_rej = rows[("xqrs", "no_rejection", 0.0)]
+    # Каждый правый пик, кроме первого, учтён ровно один раз, несмотря на блоки.
+    assert no_rej["proposed"] == len(truth) - 1
+    assert no_rej["accept"] == no_rej["proposed"]
+    # Баллы v1 берутся из потока по абсолютному отсчёту offset + read_start + end.
+    # 12 пиков truth дают 11 правых пиков: баллы 0.9/0.7/0.5 по 3 и "" дважды.
+    legacy_65 = rows[("xqrs", "legacy", 0.65)]
+    assert legacy_65["proposed"] == len(truth) - 1
+    assert legacy_65["accept"] == 6
+    assert legacy_65["reject"] == 3
+    assert legacy_65["review"] == 2
+    legacy_75 = rows[("xqrs", "legacy", 0.75)]
+    assert legacy_75["accept"] == 3
+    assert legacy_75["reject"] == 6
+    assert legacy_75["review"] == 2
+    # PPG недоступен: решения v2_ppg совпадают с ЭКГ, влияния PPG нет.
+    ppg_row = rows[("xqrs", "v2_ppg", 0.65)]
+    assert ppg_row["ppg_available_intervals"] == 0
+    assert ppg_row["ppg_influenced_intervals"] == 0
+    assert ppg_row["accept"] == rows[("xqrs", "v2_ecg", 0.65)]["accept"]
+
+
+def test_long_segment_missing_peak_counted_once(monkeypatch, tmp_path):
+    fs = 100
+    x, truth = make_regular_ecg(fs, 10, 75, seed=5)
+    result = _run_long_segment(monkeypatch, tmp_path, np.delete(truth, 5))
+    no_rej = next(
+        r
+        for r in result["rows"]
+        if r["method"] == "xqrs"
+        and r["mode"] == "no_rejection"
+        and r["threshold"] == 0.0
+    )
+    # Пропущенный пик убирает один интервал, соседние не задваиваются.
+    assert no_rej["proposed"] == len(truth) - 2
+    assert no_rej["accept"] == no_rej["proposed"]
+
+
+def test_window_close_thresholds_do_not_collide():
+    runner = _load_script("run_next.py")
+    config = json.loads(json.dumps(CONFIG))
+    grid = sorted([float(v) for v in config["threshold_grid"]] + [0.604])
+    config["threshold_grid"] = grid
+    validate_config(config)
+    fs = 100
+    x, truth = make_regular_ecg(fs, 10, 75, seed=3)
+    p = int(truth[4])
+    x[p - 12 : p + 12, 0] *= 0.194
+    y = np.column_stack([x[:, 0], x[:, 0]])
+    peaks = {"xqrs": truth, "neurokit": truth}
+    clean_peaks = {"xqrs": truth.copy(), "neurokit": truth.copy()}
+    params = rejection_params(config)
+    result = runner._evaluate_window_method(
+        "neurokit", y, peaks, clean_peaks, fs, config, params, grid, ppg_ok=False
+    )
+    direct = assess_intervals_multi(
+        y, truth, fs, config, [0.60, 0.604], other_peaks=truth, ppg_ok=False
+    )
+    direct_issued = {
+        t: sum(1 for item in items if item.decision.label == "accept")
+        for t, items in direct.items()
+    }
+    assert direct_issued[0.60] == 11
+    assert direct_issued[0.604] == 9
+    acc: dict = {}
+    meta = {
+        "patient": "p1",
+        "record": "r1",
+        "split": "dev",
+        "third": "1",
+        "category": "contact",
+        "segment": "s1",
+        "start": "0",
+    }
+    variant = runner._WindowVariant(
+        kind="control", variant="control", target="ecg", level=0.0
+    )
+    runner._accumulate_window_method(acc, meta, "r1_s1_0", variant, result, config)
+    rows = runner._mimic_aggregate_rows(
+        acc,
+        [
+            "split",
+            "patient",
+            "record",
+            "category",
+            "kind",
+            "variant",
+            "target",
+            "level",
+            "method",
+            "mode",
+            "threshold",
+            "version",
+            "rejection_mode",
+            "ppg_mode",
+        ],
+    )
+    issued = {
+        float(r["threshold"]): int(r["count_issued"])
+        for r in rows
+        if r["method"] == "neurokit" and r["mode"] == "v2_ecg"
+    }
+    assert issued[0.60] == direct_issued[0.60]
+    assert issued[0.604] == direct_issued[0.604]
+
+
+def test_window_close_thresholds_065_and_0654_diagnostics():
+    runner = _load_script("run_next.py")
+    config2 = json.loads(json.dumps(CONFIG))
+    grid2 = sorted([float(v) for v in config2["threshold_grid"]] + [0.654])
+    config2["threshold_grid"] = grid2
+    validate_config(config2)
+    fs = 100
+    x, truth = make_regular_ecg(fs, 10, 75, seed=3)
+    p = int(truth[4])
+    x[p - 12 : p + 12, 0] *= 0.194
+    y = np.column_stack([x[:, 0], x[:, 0]])
+    peaks = {"xqrs": truth, "neurokit": truth}
+    clean_peaks = {"xqrs": truth.copy(), "neurokit": truth.copy()}
+    params = rejection_params(config2)
+    result = runner._evaluate_window_method(
+        "neurokit", y, peaks, clean_peaks, fs, config2, params, grid2, ppg_ok=False
+    )
+    direct = assess_intervals_multi(
+        y, truth, fs, config2, [0.65, 0.654], other_peaks=truth, ppg_ok=False
+    )
+    direct_issued = {
+        t: sum(1 for item in items if item.decision.label == "accept")
+        for t, items in direct.items()
+    }
+    meta = {
+        "patient": "p1",
+        "record": "r1",
+        "split": "dev",
+        "third": "1",
+        "category": "contact",
+        "segment": "s1",
+        "start": "0",
+    }
+    variant = runner._WindowVariant(
+        kind="control", variant="control", target="ecg", level=0.0
+    )
+    main_rows = runner._window_main_rows(meta, "r1_s1_0", fs, variant, result, config2)
+    assert [(r["mode"], r["threshold"]) for r in main_rows] == [
+        ("no_rejection", 0.0),
+        ("legacy", 0.65),
+        ("v2_ecg", 0.65),
+        ("v2_ppg", 0.65),
+        ("v2_auto", 0.65),
+    ]
+    v2_ecg = next(r for r in main_rows if r["mode"] == "v2_ecg")
+    assert int(v2_ecg["count_issued"]) == direct_issued[0.65]
+    acc: dict = {}
+    runner._accumulate_window_method(acc, meta, "r1_s1_0", variant, result, config2)
+    rows = runner._mimic_aggregate_rows(
+        acc,
+        [
+            "split",
+            "patient",
+            "record",
+            "category",
+            "kind",
+            "variant",
+            "target",
+            "level",
+            "method",
+            "mode",
+            "threshold",
+            "version",
+            "rejection_mode",
+            "ppg_mode",
+        ],
+    )
+    issued = {
+        float(r["threshold"]): int(r["count_issued"])
+        for r in rows
+        if r["method"] == "neurokit" and r["mode"] == "v2_ecg"
+    }
+    assert 0.65 in issued
+    assert 0.654 in issued
+    assert issued[0.65] == direct_issued[0.65]
+    assert issued[0.654] == direct_issued[0.654]

@@ -26,7 +26,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -107,7 +107,12 @@ def _load_script(name: str):
 
 
 def stage_key(mode: str, threshold: float) -> str:
-    return f"{mode}@{float(threshold):.2f}"
+    """Ключ стадии: порог с двумя знаками, если округление его не меняет."""
+    value = float(threshold)
+    short = f"{value:.2f}"
+    if float(short) == value:
+        return f"{mode}@{short}"
+    return f"{mode}@{value!r}"
 
 
 def _read_stream(path: Path) -> list[dict[str, str]]:
@@ -1720,6 +1725,427 @@ def _mimic_aggregate_rows(
     return rows
 
 
+def _assess_by_end(
+    x: np.ndarray,
+    peaks: np.ndarray,
+    fs: int,
+    config: dict[str, Any],
+    *,
+    other_peaks: np.ndarray | None,
+    ppg_ok: bool,
+) -> tuple[list[Any], dict[int, Any], dict[int, Any]]:
+    """Признаки v2 по ЭКГ и, при пригодном PPG, по PPG; ключ — правый пик."""
+    core_ecg, _ = _assess_core(
+        x,
+        peaks,
+        fs,
+        config,
+        other_peaks=other_peaks,
+        breaks=None,
+        ppg_ok=False,
+        ppg_requested=False,
+    )
+    by_end_ecg = {int(item.end): item for item in core_ecg}
+    if ppg_ok:
+        core_ppg, _ = _assess_core(
+            x,
+            peaks,
+            fs,
+            config,
+            other_peaks=other_peaks,
+            breaks=None,
+            ppg_ok=True,
+            ppg_requested=True,
+        )
+        by_end_ppg = {int(item.end): item for item in core_ppg}
+    else:
+        by_end_ppg = by_end_ecg
+    return core_ecg, by_end_ecg, by_end_ppg
+
+
+class _IntervalScores(NamedTuple):
+    reasons_ecg: list[tuple[str, ...]]
+    scores_ecg: list[float | None]
+    reasons_ppg: list[tuple[str, ...]]
+    scores_ppg: list[float | None]
+    ppg_available_flags: list[bool]
+
+
+def _interval_scores(
+    ends: list[int],
+    by_end_ecg: dict[int, Any],
+    by_end_ppg: dict[int, Any],
+    *,
+    ppg_ok: bool,
+) -> _IntervalScores:
+    """Причины, баллы и доступность PPG для интервалов с данными правыми пиками."""
+    reasons_ecg: list[tuple[str, ...]] = []
+    scores_ecg: list[float | None] = []
+    reasons_ppg: list[tuple[str, ...]] = []
+    scores_ppg: list[float | None] = []
+    ppg_available_flags: list[bool] = []
+    for end in ends:
+        item_ecg = by_end_ecg.get(end)
+        item_ppg = by_end_ppg.get(end)
+        if item_ecg is not None:
+            reasons_ecg.append(tuple(item_ecg.reasons))
+            scores_ecg.append(item_ecg.score)
+        else:
+            reasons_ecg.append(("insufficient_context",))
+            scores_ecg.append(None)
+        if item_ppg is not None:
+            reasons_ppg.append(tuple(item_ppg.reasons))
+            scores_ppg.append(item_ppg.score)
+            ppg_available_flags.append(
+                bool(item_ppg.ppg_available) if ppg_ok else False
+            )
+        else:
+            reasons_ppg.append(("insufficient_context",))
+            scores_ppg.append(None)
+            ppg_available_flags.append(False)
+    return _IntervalScores(
+        reasons_ecg=reasons_ecg,
+        scores_ecg=scores_ecg,
+        reasons_ppg=reasons_ppg,
+        scores_ppg=scores_ppg,
+        ppg_available_flags=ppg_available_flags,
+    )
+
+
+def _labels_by_stage(
+    scores: _IntervalScores,
+    legacy_scores: list[float | None],
+    params: dict[str, Any],
+    grid: list[float],
+    *,
+    ppg_ok: bool,
+) -> dict[tuple[str, float], np.ndarray]:
+    """Метки по всем режимам и порогам сетки; ключ — (режим, порог)."""
+    base_threshold = float(params.get("accept_threshold", 0.75))
+    reasons_v2 = scores.reasons_ppg if ppg_ok else scores.reasons_ecg
+    scores_v2 = scores.scores_ppg if ppg_ok else scores.scores_ecg
+    base_auto = labels_for_mode_threshold(
+        "v2_auto",
+        reasons_v2,
+        scores_v2,
+        params,
+        base_threshold,
+        ppg_requested=ppg_ok,
+        ppg_available=ppg_ok,
+        ppg_influenced=ppg_ok,
+    )
+    labels_by_stage: dict[tuple[str, float], np.ndarray] = {}
+    labels_by_stage[("no_rejection", 0.0)] = np.full(
+        len(scores.reasons_ecg), "accept", dtype=object
+    )
+    for t in grid:
+        labels_by_stage[("legacy", float(t))] = labels_for_mode_threshold(
+            "legacy", scores.reasons_ecg, legacy_scores, params, t
+        )
+    for mode in ("v2_ecg", "v2_ppg", "v2_auto"):
+        for t in grid:
+            if mode == "v2_ecg":
+                labels = labels_for_mode_threshold(
+                    "v2_ecg",
+                    scores.reasons_ecg,
+                    scores.scores_ecg,
+                    params,
+                    t,
+                    ppg_requested=False,
+                    ppg_available=False,
+                    ppg_influenced=False,
+                )
+            elif mode == "v2_ppg":
+                labels = labels_for_mode_threshold(
+                    "v2_ppg",
+                    scores.reasons_ppg,
+                    scores.scores_ppg,
+                    params,
+                    t,
+                    ppg_requested=True,
+                    ppg_available=ppg_ok,
+                    ppg_influenced=ppg_ok,
+                )
+            else:
+                labels = labels_for_mode_threshold(
+                    "v2_auto",
+                    reasons_v2,
+                    scores_v2,
+                    params,
+                    t,
+                    base_labels=base_auto,
+                    ppg_requested=ppg_ok,
+                    ppg_available=ppg_ok,
+                    ppg_influenced=ppg_ok,
+                )
+            labels_by_stage[(mode, float(t))] = labels
+    return labels_by_stage
+
+
+class _WindowVariant(NamedTuple):
+    kind: str
+    variant: str
+    target: str
+    level: float
+
+
+class _WindowMethodResult(NamedTuple):
+    method: str
+    n_peaks: int
+    n_intervals: int
+    breaks: int
+    ppg_ok: bool
+    ppg_info: dict[str, Any]
+    ppg_available_count: int
+    labels_by_stage: dict[tuple[str, float], np.ndarray]
+    evaluation: dict[str, Any]
+    ppg_influenced: dict[str, int]
+
+
+def _evaluate_window_method(
+    method: str,
+    y: np.ndarray,
+    peaks: dict[str, np.ndarray],
+    clean_peaks: dict[str, np.ndarray],
+    fs: int,
+    config: dict[str, Any],
+    params: dict[str, Any],
+    grid: list[float],
+    *,
+    ppg_ok: bool,
+) -> _WindowMethodResult:
+    """Признаки, метки по сетке и оценка одного метода детектора в окне."""
+    pred = peaks[method]
+    other = peaks["neurokit" if method == "xqrs" else "xqrs"]
+    ix, rr = intervals(pred, y[:, 0], fs)
+    n_intervals = int(len(ix))
+    legacy_sc, _ = assess(y, pred, fs, False)
+    legacy_score = (
+        np.minimum(legacy_sc[ix], legacy_sc[ix + 1])
+        if n_intervals
+        else np.array([], dtype=float)
+    )
+    _, by_end_ecg, by_end_ppg = _assess_by_end(
+        y, pred, fs, config, other_peaks=other, ppg_ok=ppg_ok
+    )
+    ppg_info = analyze_ppg(y, pred, fs, params, ppg_ok, requested=True)
+    ends = [int(pred[i + 1]) for i in ix]
+    scores = _interval_scores(ends, by_end_ecg, by_end_ppg, ppg_ok=ppg_ok)
+    labels_by_stage = _labels_by_stage(
+        scores, [float(v) for v in legacy_score], params, grid, ppg_ok=ppg_ok
+    )
+    stages = {
+        stage_key(mode, t): masks_from_labels(labels)
+        for (mode, t), labels in labels_by_stage.items()
+    }
+    baseline_keeps = {
+        "no_rejection": np.ones(n_intervals, dtype=bool),
+        "legacy@0.65": stages[stage_key("legacy", 0.65)]["keep"],
+        "v2_auto@0.75": stages[stage_key("v2_auto", 0.75)]["keep"],
+        "v2_ecg@0.75": stages[stage_key("v2_ecg", 0.75)]["keep"],
+        "v2_ecg@0.65": stages[stage_key("v2_ecg", 0.65)]["keep"],
+    }
+    breaks = max(0, len(pred) - 1) - n_intervals
+    evaluation = evaluate_many_stages(
+        clean_peaks[method],
+        pred,
+        fs,
+        ix,
+        rr,
+        stages,
+        complete=False,
+        tolerance_ms=float(config["tolerance_ms"]),
+        breaks=breaks,
+        baseline_keeps=baseline_keeps,
+    )
+    ppg_available_flags = scores.ppg_available_flags
+    ppg_influenced = {
+        stage_key(mode, t): (
+            _ppg_changes(
+                labels_by_stage[("v2_ecg", float(t))],
+                labels,
+                ppg_available_flags,
+            )
+            if mode in ("v2_ppg", "v2_auto")
+            else 0
+        )
+        for (mode, t), labels in labels_by_stage.items()
+    }
+    return _WindowMethodResult(
+        method=method,
+        n_peaks=int(len(pred)),
+        n_intervals=n_intervals,
+        breaks=breaks,
+        ppg_ok=ppg_ok,
+        ppg_info=ppg_info,
+        ppg_available_count=int(sum(ppg_available_flags)),
+        labels_by_stage=labels_by_stage,
+        evaluation=evaluation,
+        ppg_influenced=ppg_influenced,
+    )
+
+
+def _accumulate_window_method(
+    acc: dict[tuple[Any, ...], dict[str, Any]],
+    meta: dict[str, str],
+    wid: str,
+    variant: _WindowVariant,
+    result: _WindowMethodResult,
+    config: dict[str, Any],
+) -> None:
+    """Накопить метрики одного метода по всем режимам и порогам окна."""
+    for (mode, t), _labels in result.labels_by_stage.items():
+        sk = stage_key(mode, t)
+        st = result.evaluation["stages"][sk]
+        mode_meta = _mode_meta(mode, config, result.method)
+        key_fields = (
+            meta["split"],
+            meta["patient"],
+            meta["record"],
+            meta["category"],
+            variant.kind,
+            variant.variant,
+            variant.target,
+            variant.level,
+            result.method,
+            mode,
+            t,
+            mode_meta["version"],
+            mode_meta["rejection_mode"],
+            mode_meta["ppg_mode"],
+        )
+        _mimic_accumulate(
+            acc,
+            key_fields,
+            st["counts"],
+            st["losses"],
+            st["accepted_classes"],
+            window_id=wid,
+            ppg_available_intervals=(
+                result.ppg_available_count if mode in ("v2_ppg", "v2_auto") else 0
+            ),
+            ppg_influenced_intervals=(
+                result.ppg_influenced[sk] if mode in ("v2_ppg", "v2_auto") else 0
+            ),
+            ppg_interval_count=(
+                result.n_intervals
+                if (mode == "v2_ppg" or (mode == "v2_auto" and result.ppg_ok))
+                else 0
+            ),
+            ppg_ok=result.ppg_ok,
+        )
+
+
+def _window_main_rows(
+    meta: dict[str, str],
+    wid: str,
+    fs: int,
+    variant: _WindowVariant,
+    result: _WindowMethodResult,
+    config: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Основные строки окна: no_rejection и режимы на пороге 0,65."""
+    rows: list[dict[str, Any]] = []
+    for (mode, t), _labels in result.labels_by_stage.items():
+        is_main = (mode == "no_rejection") or (
+            abs(t - MIMIC_MAIN_THRESHOLD) < 1e-9 and mode in MIMIC_MAIN_MODES
+        )
+        if not is_main:
+            continue
+        sk = stage_key(mode, t)
+        st = result.evaluation["stages"][sk]
+        counts = st["counts"]
+        losses = st["losses"]
+        accepted_classes = st["accepted_classes"]
+        ppg_infl_count = result.ppg_influenced[sk]
+        ppg_info = result.ppg_info
+        row: dict[str, Any] = {
+            "window_id": wid,
+            "patient": meta["patient"],
+            "record": meta["record"],
+            "split": meta["split"],
+            "third": meta["third"],
+            "category": meta["category"],
+            "segment": meta["segment"],
+            "start": meta["start"],
+            "fs": fs,
+            "kind": variant.kind,
+            "variant": variant.variant,
+            "target": variant.target,
+            "level": variant.level,
+            "method": result.method,
+            "mode": mode,
+            "threshold": t,
+            **_mode_meta(mode, config, result.method),
+            "in_overall_ecg": variant.target != "ppg",
+            "ppg_ok": result.ppg_ok,
+            "ppg_global_available": bool(ppg_info["available"]),
+            "ppg_assigned_fraction": float(ppg_info["assigned_fraction"]),
+            "ppg_delay_consistency": float(ppg_info["delay_consistency"]),
+            "ppg_delay_mad_s": ppg_info["delay_mad_s"],
+            "ppg_sign": int(ppg_info["sign"]),
+            "ppg_reason": str(ppg_info["reason"]),
+            "ppg_requested": (
+                True
+                if mode == "v2_ppg"
+                else (bool(result.ppg_ok) if mode == "v2_auto" else False)
+            ),
+            "ppg_available": (
+                bool(ppg_info["available"]) if mode in ("v2_ppg", "v2_auto") else False
+            ),
+            "ppg_influenced": (
+                bool(ppg_infl_count) if mode in ("v2_ppg", "v2_auto") else False
+            ),
+            "ppg_available_intervals": (
+                result.ppg_available_count if mode in ("v2_ppg", "v2_auto") else 0
+            ),
+            "ppg_influenced_intervals": (
+                ppg_infl_count if mode in ("v2_ppg", "v2_auto") else 0
+            ),
+            "ppg_interval_count": (
+                result.n_intervals
+                if (mode == "v2_ppg" or (mode == "v2_auto" and result.ppg_ok))
+                else 0
+            ),
+            "n_peaks": result.n_peaks,
+            "n_intervals": result.n_intervals,
+            "breaks": result.breaks,
+            "reference": int(counts["reference"]),
+        }
+        row.update(flatten_counts_metrics(counts))
+        for base_name, loss in losses.items():
+            for cls in ("removed", "correct", "wrong", "unknown"):
+                row[f"loss_vs_{base_name}_{cls}"] = int(loss[cls])
+        for cls in ("correct", "wrong", "unknown"):
+            row[f"accepted_own_clean_{cls}"] = int(accepted_classes[cls])
+        rows.append(row)
+    return rows
+
+
+def _select_window_peaks(
+    y: np.ndarray,
+    fs: int,
+    variant: _WindowVariant,
+    clean_peaks: dict[str, np.ndarray],
+    ecg_cache: dict[tuple[str, float, str], tuple[Any, ...]],
+) -> dict[str, np.ndarray]:
+    """Пики для варианта помехи: control задаёт эталон, ppg его переиспользует."""
+    if variant.kind == "control":
+        peaks = {method: detect(y[:, 0], fs, method) for method in ("xqrs", "neurokit")}
+        clean_peaks.update(
+            {method: peaks[method].copy() for method in ("xqrs", "neurokit")}
+        )
+        return peaks
+    if variant.target == "ppg":
+        return {method: clean_peaks[method].copy() for method in ("xqrs", "neurokit")}
+    if variant.target == "both":
+        cache_key = (variant.kind, variant.level, variant.variant)
+        if cache_key in ecg_cache:
+            _, ref_peaks, _ = ecg_cache[cache_key]
+            return {method: ref_peaks[method].copy() for method in ("xqrs", "neurokit")}
+    return {method: detect(y[:, 0], fs, method) for method in ("xqrs", "neurokit")}
+
+
 def mimic_process_record(job: tuple[Any, ...]) -> dict[str, Any]:
     record, windows, config, segments_path, out_dir, grid = job
     t0 = time.perf_counter()
@@ -1728,8 +2154,6 @@ def mimic_process_record(job: tuple[Any, ...]) -> dict[str, Any]:
         for row in csv.DictReader(stream):
             segments[row["segment"]] = row
     params = rejection_params(config)
-    base_threshold = float(params.get("accept_threshold", 0.75))
-    tolerance_ms = float(config["tolerance_ms"])
     acc: dict[tuple[Any, ...], dict[str, Any]] = {}
     identity_rows: list[dict[str, Any]] = []
     reg_rows: list[dict[str, Any]] = []
@@ -1774,351 +2198,69 @@ def mimic_process_record(job: tuple[Any, ...]) -> dict[str, Any]:
                 variant = str(tag["variant"])
                 target = str(tag["target"])
                 level = float(tag["level"])
-                in_overall = target != "ppg"
                 ppg_ok = bool(
                     y.shape[1] > 1
                     and quality(y[:, 1], fs, 1, config)["category"] == "clean"
                 )
-                if kind == "control":
-                    peaks = {
-                        method: detect(y[:, 0], fs, method)
-                        for method in ("xqrs", "neurokit")
-                    }
-                    clean_peaks = {
-                        method: peaks[method].copy() for method in ("xqrs", "neurokit")
-                    }
-                elif target == "ppg":
-                    peaks = {
-                        method: clean_peaks[method].copy()
-                        for method in ("xqrs", "neurokit")
-                    }
-                elif target == "ecg":
-                    peaks = {
-                        method: detect(y[:, 0], fs, method)
-                        for method in ("xqrs", "neurokit")
-                    }
-                elif target == "both":
-                    cache_key = (kind, level, variant)
-                    if cache_key in ecg_cache:
-                        _, ref_peaks, _ = ecg_cache[cache_key]
-                        peaks = {
-                            method: ref_peaks[method].copy()
-                            for method in ("xqrs", "neurokit")
-                        }
-                    else:
-                        peaks = {
-                            method: detect(y[:, 0], fs, method)
-                            for method in ("xqrs", "neurokit")
-                        }
-                else:
-                    peaks = {
-                        method: detect(y[:, 0], fs, method)
-                        for method in ("xqrs", "neurokit")
-                    }
-                labels_ecg_by_method: dict[str, dict[float, np.ndarray]] = {}
-                labels_ppg_by_method: dict[str, dict[float, np.ndarray]] = {}
-                ppg_info_by_method: dict[str, dict[str, Any]] = {}
+                window_variant = _WindowVariant(
+                    kind=kind, variant=variant, target=target, level=level
+                )
+                peaks = _select_window_peaks(
+                    y, fs, window_variant, clean_peaks, ecg_cache
+                )
+                evaluations: dict[str, _WindowMethodResult] = {}
                 for method in ("xqrs", "neurokit"):
-                    pred = peaks[method]
-                    other = peaks["neurokit" if method == "xqrs" else "xqrs"]
-                    ix, rr = intervals(pred, y[:, 0], fs)
-                    n_intervals = int(len(ix))
-                    legacy_sc, _ = assess(y, pred, fs, False)
-                    legacy_score = (
-                        np.minimum(legacy_sc[ix], legacy_sc[ix + 1])
-                        if n_intervals
-                        else np.array([], dtype=float)
-                    )
-                    core_ecg, _ = _assess_core(
+                    result = _evaluate_window_method(
+                        method,
                         y,
-                        pred,
+                        peaks,
+                        clean_peaks,
                         fs,
                         config,
-                        other_peaks=other,
-                        breaks=None,
-                        ppg_ok=False,
-                        ppg_requested=False,
-                    )
-                    by_end_ecg = {int(item.end): item for item in core_ecg}
-                    if ppg_ok:
-                        core_ppg, _ = _assess_core(
-                            y,
-                            pred,
-                            fs,
-                            config,
-                            other_peaks=other,
-                            breaks=None,
-                            ppg_ok=True,
-                            ppg_requested=True,
-                        )
-                        by_end_ppg = {int(item.end): item for item in core_ppg}
-                    else:
-                        by_end_ppg = by_end_ecg
-                    ppg_info = analyze_ppg(y, pred, fs, params, ppg_ok, requested=True)
-                    ppg_info_by_method[method] = ppg_info
-                    reasons_ecg: list[tuple[str, ...]] = []
-                    scores_ecg: list[float | None] = []
-                    reasons_ppg: list[tuple[str, ...]] = []
-                    scores_ppg: list[float | None] = []
-                    ppg_available_flags: list[bool] = []
-                    for i in ix:
-                        end = int(pred[i + 1])
-                        item_ecg = by_end_ecg.get(end)
-                        item_ppg = by_end_ppg.get(end)
-                        if item_ecg is not None:
-                            reasons_ecg.append(tuple(item_ecg.reasons))
-                            scores_ecg.append(item_ecg.score)
-                        else:
-                            reasons_ecg.append(("insufficient_context",))
-                            scores_ecg.append(None)
-                        if item_ppg is not None:
-                            reasons_ppg.append(tuple(item_ppg.reasons))
-                            scores_ppg.append(item_ppg.score)
-                            ppg_available_flags.append(
-                                bool(item_ppg.ppg_available) if ppg_ok else False
-                            )
-                        else:
-                            reasons_ppg.append(("insufficient_context",))
-                            scores_ppg.append(None)
-                            ppg_available_flags.append(False)
-                    legacy_ix = [float(v) for v in legacy_score]
-                    stages: dict[str, dict[str, np.ndarray]] = {}
-                    stage_labels: dict[str, np.ndarray] = {}
-                    stage_meta: dict[str, tuple[str, float]] = {}
-                    sk = stage_key("no_rejection", 0.0)
-                    labels = np.full(n_intervals, "accept", dtype=object)
-                    stages[sk] = masks_from_labels(labels)
-                    stage_labels[sk] = labels
-                    stage_meta[sk] = ("no_rejection", 0.0)
-                    for t in grid:
-                        labels = labels_for_mode_threshold(
-                            "legacy", reasons_ecg, legacy_ix, params, t
-                        )
-                        sk = stage_key("legacy", t)
-                        stages[sk] = masks_from_labels(labels)
-                        stage_labels[sk] = labels
-                        stage_meta[sk] = ("legacy", t)
-                    base_auto = labels_for_mode_threshold(
-                        "v2_auto",
-                        reasons_ppg if ppg_ok else reasons_ecg,
-                        scores_ppg if ppg_ok else scores_ecg,
                         params,
-                        base_threshold,
-                        ppg_requested=ppg_ok,
-                        ppg_available=ppg_ok,
-                        ppg_influenced=ppg_ok,
+                        grid,
+                        ppg_ok=ppg_ok,
                     )
-                    for mode in ("v2_ecg", "v2_ppg", "v2_auto"):
-                        for t in grid:
-                            if mode == "v2_ecg":
-                                labels = labels_for_mode_threshold(
-                                    "v2_ecg",
-                                    reasons_ecg,
-                                    scores_ecg,
-                                    params,
-                                    t,
-                                    ppg_requested=False,
-                                    ppg_available=False,
-                                    ppg_influenced=False,
-                                )
-                            elif mode == "v2_ppg":
-                                labels = labels_for_mode_threshold(
-                                    "v2_ppg",
-                                    reasons_ppg,
-                                    scores_ppg,
-                                    params,
-                                    t,
-                                    ppg_requested=True,
-                                    ppg_available=ppg_ok,
-                                    ppg_influenced=ppg_ok,
-                                )
-                            else:
-                                labels = labels_for_mode_threshold(
-                                    "v2_auto",
-                                    reasons_ppg if ppg_ok else reasons_ecg,
-                                    scores_ppg if ppg_ok else scores_ecg,
-                                    params,
-                                    t,
-                                    base_labels=base_auto,
-                                    ppg_requested=ppg_ok,
-                                    ppg_available=ppg_ok,
-                                    ppg_influenced=ppg_ok,
-                                )
-                            sk = stage_key(mode, t)
-                            stages[sk] = masks_from_labels(labels)
-                            stage_labels[sk] = labels
-                            stage_meta[sk] = (mode, t)
-                    labels_ecg_by_method[method] = {
-                        float(t): stage_labels[stage_key("v2_ecg", t)]
-                        for t in (0.65, 0.75)
-                    }
-                    labels_ppg_by_method[method] = {
-                        float(t): stage_labels[stage_key("v2_ppg", t)]
-                        for t in (0.65, 0.75)
-                    }
-                    baseline_keeps = {
-                        "no_rejection": np.ones(n_intervals, dtype=bool),
-                        "legacy@0.65": stages[stage_key("legacy", 0.65)]["keep"],
-                        "v2_auto@0.75": stages[stage_key("v2_auto", 0.75)]["keep"],
-                        "v2_ecg@0.75": stages[stage_key("v2_ecg", 0.75)]["keep"],
-                        "v2_ecg@0.65": stages[stage_key("v2_ecg", 0.65)]["keep"],
-                    }
-                    breaks = max(0, len(pred) - 1) - n_intervals
-                    result = evaluate_many_stages(
-                        clean_peaks[method],
-                        pred,
-                        fs,
-                        ix,
-                        rr,
-                        stages,
-                        complete=False,
-                        tolerance_ms=tolerance_ms,
-                        breaks=breaks,
-                        baseline_keeps=baseline_keeps,
+                    evaluations[method] = result
+                    _accumulate_window_method(
+                        acc, meta, wid, window_variant, result, config
                     )
-                    ppg_avail_count = int(sum(ppg_available_flags))
-                    for sk, (mode, t) in stage_meta.items():
-                        ppg_infl_count = (
-                            _ppg_changes(
-                                stage_labels[stage_key("v2_ecg", t)],
-                                stage_labels[sk],
-                                ppg_available_flags,
+                    for row in _window_main_rows(
+                        meta, wid, fs, window_variant, result, config
+                    ):
+                        if win_writer is None:
+                            win_fields = list(row)
+                            win_writer = csv.DictWriter(
+                                win_stream,
+                                fieldnames=win_fields,
+                                extrasaction="ignore",
                             )
-                            if mode in ("v2_ppg", "v2_auto")
-                            else 0
-                        )
-                        st = result["stages"][sk]
-                        counts = st["counts"]
-                        losses = st["losses"]
-                        accepted_classes = st["accepted_classes"]
-                        key_fields = (
-                            meta["split"],
-                            meta["patient"],
-                            meta["record"],
-                            meta["category"],
-                            kind,
-                            variant,
-                            target,
-                            level,
-                            method,
-                            mode,
-                            t,
-                            _mode_meta(mode, config, method)["version"],
-                            _mode_meta(mode, config, method)["rejection_mode"],
-                            _mode_meta(mode, config, method)["ppg_mode"],
-                        )
-                        _mimic_accumulate(
-                            acc,
-                            key_fields,
-                            counts,
-                            losses,
-                            accepted_classes,
-                            window_id=wid,
-                            ppg_available_intervals=(
-                                ppg_avail_count if mode in ("v2_ppg", "v2_auto") else 0
-                            ),
-                            ppg_influenced_intervals=(
-                                ppg_infl_count if mode in ("v2_ppg", "v2_auto") else 0
-                            ),
-                            ppg_interval_count=(
-                                n_intervals
-                                if (mode == "v2_ppg" or (mode == "v2_auto" and ppg_ok))
-                                else 0
-                            ),
-                            ppg_ok=ppg_ok,
-                        )
-                        is_main = (mode == "no_rejection") or (
-                            abs(t - MIMIC_MAIN_THRESHOLD) < 1e-9
-                            and mode in MIMIC_MAIN_MODES
-                        )
-                        if is_main:
-                            row: dict[str, Any] = {
-                                "window_id": wid,
-                                "patient": meta["patient"],
-                                "record": meta["record"],
-                                "split": meta["split"],
-                                "third": meta["third"],
-                                "category": meta["category"],
-                                "segment": meta["segment"],
-                                "start": meta["start"],
-                                "fs": fs,
-                                "kind": kind,
-                                "variant": variant,
-                                "target": target,
-                                "level": level,
-                                "method": method,
-                                "mode": mode,
-                                "threshold": t,
-                                **_mode_meta(mode, config, method),
-                                "in_overall_ecg": in_overall,
-                                "ppg_ok": ppg_ok,
-                                "ppg_global_available": bool(ppg_info["available"]),
-                                "ppg_assigned_fraction": float(
-                                    ppg_info["assigned_fraction"]
-                                ),
-                                "ppg_delay_consistency": float(
-                                    ppg_info["delay_consistency"]
-                                ),
-                                "ppg_delay_mad_s": ppg_info["delay_mad_s"],
-                                "ppg_sign": int(ppg_info["sign"]),
-                                "ppg_reason": str(ppg_info["reason"]),
-                                "ppg_requested": (
-                                    True
-                                    if mode == "v2_ppg"
-                                    else (bool(ppg_ok) if mode == "v2_auto" else False)
-                                ),
-                                "ppg_available": (
-                                    bool(ppg_info["available"])
-                                    if mode in ("v2_ppg", "v2_auto")
-                                    else False
-                                ),
-                                "ppg_influenced": (
-                                    bool(ppg_infl_count)
-                                    if mode in ("v2_ppg", "v2_auto")
-                                    else False
-                                ),
-                                "ppg_available_intervals": (
-                                    ppg_avail_count
-                                    if mode in ("v2_ppg", "v2_auto")
-                                    else 0
-                                ),
-                                "ppg_influenced_intervals": (
-                                    ppg_infl_count
-                                    if mode in ("v2_ppg", "v2_auto")
-                                    else 0
-                                ),
-                                "ppg_interval_count": (
-                                    n_intervals
-                                    if (
-                                        mode == "v2_ppg"
-                                        or (mode == "v2_auto" and ppg_ok)
-                                    )
-                                    else 0
-                                ),
-                                "n_peaks": int(len(pred)),
-                                "n_intervals": n_intervals,
-                                "breaks": int(breaks),
-                                "reference": int(counts["reference"]),
-                            }
-                            row.update(flatten_counts_metrics(counts))
-                            for base_name, loss in losses.items():
-                                for cls in ("removed", "correct", "wrong", "unknown"):
-                                    row[f"loss_vs_{base_name}_{cls}"] = int(loss[cls])
-                            for cls in ("correct", "wrong", "unknown"):
-                                row[f"accepted_own_clean_{cls}"] = int(
-                                    accepted_classes[cls]
-                                )
-                            if win_writer is None:
-                                win_fields = list(row)
-                                win_writer = csv.DictWriter(
-                                    win_stream,
-                                    fieldnames=win_fields,
-                                    extrasaction="ignore",
-                                )
-                                win_writer.writeheader()
-                            win_writer.writerow(row)
-                            if meta["segment"] in REGRESSION_SEGMENTS:
-                                reg_rows.append(row)
+                            win_writer.writeheader()
+                        win_writer.writerow(row)
+                        if meta["segment"] in REGRESSION_SEGMENTS:
+                            reg_rows.append(row)
+                labels_ecg_by_method = {
+                    method: {
+                        float(t): evaluations[method].labels_by_stage[
+                            ("v2_ecg", float(t))
+                        ]
+                        for t in (0.65, 0.75)
+                    }
+                    for method in ("xqrs", "neurokit")
+                }
+                labels_ppg_by_method = {
+                    method: {
+                        float(t): evaluations[method].labels_by_stage[
+                            ("v2_ppg", float(t))
+                        ]
+                        for t in (0.65, 0.75)
+                    }
+                    for method in ("xqrs", "neurokit")
+                }
+                ppg_info_by_method = {
+                    method: evaluations[method].ppg_info
+                    for method in ("xqrs", "neurokit")
+                }
                 # Проверки независимости и возврата к ЭКГ.
                 if kind == "control":
                     control_ecg_labels = {
@@ -2588,6 +2730,17 @@ def _long_read_stream(
     return arrays, scores
 
 
+def _chunk_ends(
+    core_ecg: list[Any], chunk_start_rel: int, chunk_end_rel: int
+) -> list[int]:
+    """Правые пики, попавшие в блок [начало, конец); контекст нужен только для признаков."""
+    return [
+        int(item.end)
+        for item in core_ecg
+        if chunk_start_rel <= int(item.end) < chunk_end_rel
+    ]
+
+
 def long_process_segment(job: tuple[Any, ...]) -> dict[str, Any]:
     seg, config, batch_dir, grid, chunk_s, context_s = job
     t0 = time.perf_counter()
@@ -2627,7 +2780,6 @@ def long_process_segment(job: tuple[Any, ...]) -> dict[str, Any]:
             "elapsed_s": time.perf_counter() - t0,
         }
     params = rejection_params(config)
-    base_threshold = float(params.get("accept_threshold", 0.75))
     chunk_n = max(1, int(chunk_s * fs))
     context_n = max(0, int(context_s * fs))
     counts: dict[tuple[str, str, float], Counter[str]] = {}
@@ -2661,109 +2813,27 @@ def long_process_segment(job: tuple[Any, ...]) -> dict[str, Any]:
             if len(pred) < 2:
                 continue
             other = peaks_rel["neurokit" if method == "xqrs" else "xqrs"]
-            core_ecg, _ = _assess_core(
+            core_ecg, by_end_ecg, by_end_ppg = _assess_by_end(
                 x,
                 pred,
                 fs,
                 config,
                 other_peaks=other if len(other) else None,
-                breaks=None,
-                ppg_ok=False,
-                ppg_requested=False,
+                ppg_ok=ppg_ok,
             )
-            by_end_ecg = {int(item.end): item for item in core_ecg}
-            if ppg_ok:
-                core_ppg, _ = _assess_core(
-                    x,
-                    pred,
-                    fs,
-                    config,
-                    other_peaks=other if len(other) else None,
-                    breaks=None,
-                    ppg_ok=True,
-                    ppg_requested=True,
-                )
-                by_end_ppg = {int(item.end): item for item in core_ppg}
-            else:
-                by_end_ppg = by_end_ecg
-            ends = [
-                int(item.end)
-                for item in core_ecg
-                if chunk_start_rel <= int(item.end) < chunk_end_rel
-            ]
+            ends = _chunk_ends(core_ecg, chunk_start_rel, chunk_end_rel)
             if not ends:
                 continue
-            reasons_ecg: list[tuple[str, ...]] = []
-            scores_ecg: list[float | None] = []
-            reasons_ppg: list[tuple[str, ...]] = []
-            scores_ppg: list[float | None] = []
-            legacy_scores: list[float | None] = []
-            ppg_available_flags: list[bool] = []
-            for end in ends:
-                item_ecg = by_end_ecg.get(end)
-                item_ppg = by_end_ppg.get(end)
-                reasons_ecg.append(
-                    tuple(item_ecg.reasons) if item_ecg else ("insufficient_context",)
-                )
-                scores_ecg.append(item_ecg.score if item_ecg else None)
-                reasons_ppg.append(
-                    tuple(item_ppg.reasons) if item_ppg else ("insufficient_context",)
-                )
-                scores_ppg.append(item_ppg.score if item_ppg else None)
-                ppg_available_flags.append(
-                    bool(item_ppg.ppg_available) if ppg_ok and item_ppg else False
-                )
-                sample_abs = offset + read_start + end
-                legacy_scores.append(score_map[method].get(sample_abs))
+            scores = _interval_scores(ends, by_end_ecg, by_end_ppg, ppg_ok=ppg_ok)
+            reasons_ppg = scores.reasons_ppg
+            ppg_available_flags = scores.ppg_available_flags
+            legacy_scores = [
+                score_map[method].get(offset + read_start + end) for end in ends
+            ]
             n_int = len(ends)
-            base_auto = labels_for_mode_threshold(
-                "v2_auto",
-                reasons_ppg if ppg_ok else reasons_ecg,
-                scores_ppg if ppg_ok else scores_ecg,
-                params,
-                base_threshold,
-                ppg_requested=ppg_ok,
-                ppg_available=ppg_ok,
-                ppg_influenced=ppg_ok,
+            labels_by_stage = _labels_by_stage(
+                scores, legacy_scores, params, grid, ppg_ok=ppg_ok
             )
-            labels_by_stage: dict[tuple[str, float], np.ndarray] = {}
-            labels_by_stage[("no_rejection", 0.0)] = np.full(
-                n_int, "accept", dtype=object
-            )
-            for t in grid:
-                labels_by_stage[("legacy", float(t))] = labels_for_mode_threshold(
-                    "legacy", reasons_ecg, legacy_scores, params, t
-                )
-            for mode in ("v2_ecg", "v2_ppg", "v2_auto"):
-                for t in grid:
-                    if mode == "v2_ecg":
-                        labels = labels_for_mode_threshold(
-                            "v2_ecg", reasons_ecg, scores_ecg, params, t
-                        )
-                    elif mode == "v2_ppg":
-                        labels = labels_for_mode_threshold(
-                            "v2_ppg",
-                            reasons_ppg,
-                            scores_ppg,
-                            params,
-                            t,
-                            ppg_requested=True,
-                            ppg_available=ppg_ok,
-                            ppg_influenced=ppg_ok,
-                        )
-                    else:
-                        labels = labels_for_mode_threshold(
-                            "v2_auto",
-                            reasons_ppg if ppg_ok else reasons_ecg,
-                            scores_ppg if ppg_ok else scores_ecg,
-                            params,
-                            t,
-                            base_labels=base_auto,
-                            ppg_requested=ppg_ok,
-                            ppg_available=ppg_ok,
-                            ppg_influenced=ppg_ok,
-                        )
-                    labels_by_stage[(mode, float(t))] = labels
             for (mode, t), labels in labels_by_stage.items():
                 counter = counts[(method, mode, t)]
                 for label in labels:
