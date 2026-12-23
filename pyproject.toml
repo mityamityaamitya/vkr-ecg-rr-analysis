@@ -6,7 +6,7 @@ check_untyped_defs=true
 
 [project]
 name = "vkr"
-version = "0.1.0"
+version = "1.0.0"
 requires-python = ">=3.14,<3.15"
 dependencies = [
   "wfdb==4.3.1", "neurokit2==0.3.0", "pandas==3.1.2",
