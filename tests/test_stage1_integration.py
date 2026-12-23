@@ -1167,3 +1167,33 @@ def test_pilot_cannot_replace_threshold_manifest(tmp_path):
         cli.main(["pilot", "--results-dir", str(root)])
     assert manifest.read_text() == original
     assert not (root / "candidate").exists()
+
+
+def test_patient_summary_preserves_available_metrics():
+    bundle = _load_script("review_bundle.py")
+    row = dict(
+        patient="p1",
+        reference_type="own_clean",
+        method="xqrs",
+        cut="0.65",
+        accepted=3,
+        proposed=4,
+        wrong="",
+    )
+    (legacy,) = bundle.patient_summary([row, row])
+    assert legacy == dict(
+        patient="p1",
+        method="xqrs",
+        cut="0.65",
+        accepted=6,
+        proposed=8,
+        windows=2,
+        wrong="",
+    )
+    (current,) = bundle.patient_summary(
+        [dict(row, issued=3, review=1, review_share=0.25)]
+    )
+    assert current["issued"] == 3
+    assert current["review_share"] == 0.25
+    assert current["wrong"] == NO_ESTIMATE
+    assert "reject" not in current

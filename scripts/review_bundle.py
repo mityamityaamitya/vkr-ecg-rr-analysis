@@ -8,7 +8,23 @@ import shutil
 from pathlib import Path
 
 from vkr import data
+from vkr.evaluation import NO_ESTIMATE
 from vkr.report import aggregate
+
+
+def patient_summary(rows):
+    """Сводка own_clean с набором показателей исходного прогона."""
+    own = [row for row in rows if row["reference_type"] == "own_clean"]
+    if not own:
+        raise ValueError("Нет строк own_clean для сводки по пациентам")
+    source = own[0]
+    for group in aggregate(own, ["patient", "method", "cut"]):
+        # В v1 нет счётчиков review/issued и пустое поле означает отсутствие оценки.
+        yield {
+            key: "" if "issued" not in source and value == NO_ESTIMATE else value
+            for key, value in group.items()
+            if key == "windows" or key in source
+        }
 
 
 def main():
@@ -46,11 +62,7 @@ def main():
         if mode == "batch":
             for method in methods:
                 shutil.copyfile(F / f"batch_{method}.png", target / f"{method}.png")
-            grouped = aggregate(
-                [r for r in rows if r["reference_type"] == "own_clean"],
-                ["patient", "method", "cut"],
-            )
-            records = list(grouped)
+            records = list(patient_summary(rows))
             with (target / "patients.csv").open("w", newline="") as stream:
                 writer = csv.DictWriter(
                     stream, fieldnames=records[0], lineterminator="\n"

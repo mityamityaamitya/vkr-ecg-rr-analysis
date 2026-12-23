@@ -278,6 +278,20 @@ def test_threshold_selection_criterion():
     assert selected_none is None
 
 
+def test_archive_threshold_accepts_relative_paths(tmp_path, monkeypatch):
+    select = _load_script("select_threshold.py")
+    monkeypatch.chdir(tmp_path)
+    config = Path("trial.json")
+    criterion = Path("criterion.json")
+    config.write_text(json.dumps(C2))
+    criterion.write_text(json.dumps({"grid": [0.75], "min_coverage": 0.85}))
+    select.run(config, Path("tables"), Path("docs"), criterion)
+    frozen = json.loads(Path("tables/frozen_params.json").read_text())
+    assert (ROOT / frozen["config"]).resolve() == config.resolve()
+    assert (ROOT / frozen["criterion"]).resolve() == criterion.resolve()
+    assert frozen["config_sha256"] == hashlib.sha256(config.read_bytes()).hexdigest()
+
+
 def test_frozen_params_and_criterion_files():
     folder = ROOT / "results/v2/20261219-v2/ppg"
     if not folder.exists():

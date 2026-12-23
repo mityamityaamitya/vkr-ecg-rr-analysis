@@ -7,8 +7,9 @@
 Выбранный порог записывается в configs/v2.json (rejection_v2.accept_threshold),
 после чего фиксируется SHA-256 конфигурации в frozen_params.json.
 
-Пример:
-    PYTHONPATH=src python scripts/select_threshold.py
+Скрипт относится к опыту от 19 декабря. Он перезаписывает указанный
+конфиг и таблицы. Для повторного расчёта используйте копию конфигурации
+и отдельные --out и --docs. Для текущего опыта используйте run_next.py.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import csv
 import hashlib
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -435,10 +437,10 @@ def run(
         json.dumps(grid_payload, ensure_ascii=False, indent=2) + "\n"
     )
     frozen = {
-        "config": str(config_path.relative_to(ROOT)),
+        "config": os.path.relpath(config_path, ROOT),
         "config_sha256": config_sha256,
         "threshold": chosen_threshold,
-        "criterion": str(criterion_path.relative_to(ROOT)),
+        "criterion": os.path.relpath(criterion_path, ROOT),
         "criterion_met": criterion_met,
         "git_head": _git_head(),
         "timestamp": datetime.now(UTC).isoformat(),
