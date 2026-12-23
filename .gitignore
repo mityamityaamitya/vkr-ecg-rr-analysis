@@ -21,3 +21,7 @@ outputs/
 .mpl/
 .*_cache/
 *.dat
+
+# Исторические скрипты v2 заново создают эти сводки рядом с CSV и JSON.
+/docs/results/v2/**/summary.md
+/docs/results/v2/**/long_summary.md

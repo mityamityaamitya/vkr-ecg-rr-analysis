@@ -34,10 +34,12 @@ streamlit run app/app.py --server.address 127.0.0.1 --server.headless true -- --
 ```bash
 uv venv --python 3.14.3
 source .venv/bin/activate
-uv pip install -r requirements-full.txt -r requirements-ui.txt
+uv pip install -r requirements.txt
 ```
 
-На рабочем компьютере с локальным каталогом `results/wheels` можно установить основные зависимости командой `uv sync --frozen --offline`. После неё установите `uv pip install -r requirements-ui.txt`. Повторный `uv sync` удаляет пакеты интерфейса, которые отсутствуют в `uv.lock`. Файл `requirements.txt` остался от предварительного опыта SciPy.
+Файл [requirements.txt](requirements.txt) подключает зависимости расчёта и интерфейса. Если нужны только расчёты, достаточно `requirements-full.txt`.
+
+На рабочем компьютере с локальным каталогом `results/wheels` можно установить основные зависимости командой `uv sync --frozen --offline`. После неё установите `uv pip install -r requirements-ui.txt`. Повторный `uv sync` удаляет пакеты интерфейса, которые отсутствуют в `uv.lock`.
 
 ## Как устроен расчёт
 
@@ -52,9 +54,28 @@ uv pip install -r requirements-full.txt -r requirements-ui.txt
 
 [Основной отчёт](docs/experiment-report.md) объединяет результаты трёх итераций. Для разбора формул сохранены [методика v1](docs/experiment-methods.md), [методика v2](docs/experiment-methods-v2.md) и [протокол выбора порога](docs/experiment-protocol-next.md). Параметры в методиках относятся к своим датам.
 
+<details>
+<summary>Какие скрипты нужны для каждого опыта</summary>
+
+Для демонстрации достаточно `app/app.py`. Для текущего исследования основные команды находятся в [run_next.py](scripts/run_next.py) и [validate_results.py](scripts/validate_results.py).
+
+| Задача | Скрипты в `scripts/` |
+|---|---|
+| Проверить состав баз и воспроизвести три известных сбоя | [inventory.py](scripts/inventory.py) читает заголовки. [reproduce_cases.py](scripts/reproduce_cases.py) использует исходные сигналы и сохранённые пики v1. |
+| Сравнить правила и пороги | [run_next.py](scripts/run_next.py) объединяет синтетику, Apnea-ECG, короткие и длинные записи MIMIC. [validate_results.py](scripts/validate_results.py) сверяет счётчики и параметры. |
+| Собрать сводки v1 | [review_bundle.py](scripts/review_bundle.py) собирает таблицы и рисунки из результатов `pilot` и `batch`. |
+| Подготовить окна и контрольные сигналы v2 | [sample_windows.py](scripts/sample_windows.py) отбирает окна MIMIC. [evaluate_synthetic.py](scripts/evaluate_synthetic.py) создаёт синтетические случаи и используется также в `run_next.py`. |
+| Повторить отдельные проверки v2 от 19 декабря | [evaluate_apnea.py](scripts/evaluate_apnea.py) и [evaluate_mimic.py](scripts/evaluate_mimic.py) сравнивают детекции с машинными метками и с исходным сигналом. [select_threshold.py](scripts/select_threshold.py) использует старый критерий и перезаписывает переданный конфиг. |
+| Разобрать роль пульсовой волны в опыте v2 | [evaluate_ppg.py](scripts/evaluate_ppg.py) сравнивает короткие окна, [evaluate_long_mimic.py](scripts/evaluate_long_mimic.py) — длинные записи. |
+| Подготовить и проверить независимую разметку | [review_set.py](scripts/review_set.py) готовит набор и согласует метки. [review_evaluate.py](scripts/review_evaluate.py) проверяет параметры прогона и рассчитывает результаты по меткам. Эту проверку параметров использует и приложение. |
+
+Старые скрипты `evaluate_*`, `sample_windows.py` и `select_threshold.py` по умолчанию пишут в каталоги опыта от 19 декабря. Для повторения этого опыта используйте отдельную копию проекта. [Как воспроизвести архивную v2](docs/experiment-methods-v2.md#повторение-архивного-опыта).
+
+</details>
+
 ## Данные и воспроизведение
 
-Исходные файлы PhysioNet находятся рядом с репозиторием в `../data/apnea-ecg/` и `../data/mimic3wdb-matched/`. В Git включены [каталог записей](docs/inventory.csv), отчёты и часть сводных таблиц. Исходные сигналы, полные расчёты и данные рецензентов остаются локальными.
+Исходные файлы PhysioNet находятся рядом с репозиторием в `../data/apnea-ecg/` и `../data/mimic3wdb-matched/`. В Git включены [каталог записей](docs/inventory.csv), отчёт, методики и часть сводных таблиц. Исходные сигналы, полные расчёты и данные рецензентов остаются локальными.
 
 ```bash
 export PYTHONPATH=src:. MPLCONFIGDIR="$PWD/.mpl"
@@ -64,7 +85,11 @@ ruff format --check .
 mypy src
 ```
 
-Проверки на реальных сигналах требуют локальных файлов. [Что проверено в приложении и какие ограничения остались](docs/demo-scenario.md#проверки-и-ограничения). Для проверки уже сохранённых прогонов выполните
+Проверки на реальных сигналах требуют локальных файлов. [Что проверено в приложении и какие ограничения остались](docs/demo-scenario.md#проверки-и-ограничения).
+
+Для проверки конкретного прогона `20261221-audit` также нужны все входы его локального `manifest.json`, включая `docs/todo-audit.md`. Этот файл не распространяется с репозиторием и не требуется для нового прогона.
+
+Для проверки уже сохранённых прогонов выполните
 
 ```bash
 python scripts/validate_results.py --next-dir results/next/20261221-audit
@@ -75,7 +100,7 @@ shasum -a 256 -c docs/results/checksums.sha256
 <details>
 <summary>Повторить сравнение в новом каталоге</summary>
 
-Нужны исходные записи и таблицы прогона `results/v2/20261219-v2/`, включая `baseline/tables/batch/` и `noise/windows.csv`. Чтобы не перезаписывать сохранённые результаты, задайте новый идентификатор.
+Для воспроизведения трёх ошибок нужны записи и сохранённые потоки пиков `results/tables/batch/`. Для полного сравнения нужны также таблицы `results/v2/20261219-v2/baseline/tables/`, включая `batch/`, и `results/v2/20261219-v2/noise/windows.csv`. Чтобы не перезаписывать сохранённые результаты, задайте новый идентификатор.
 
 ```bash
 run_id="$(date +%Y%m%d-%H%M%S)-next"
@@ -87,7 +112,7 @@ python scripts/validate_results.py --next-dir "$run_dir"
 
 Отдельные этапы — `synthetic`, `threshold`, `apnea`, `mimic` и `long`. Перед `threshold` нужен `synthetic`. Файл `frozen_params.json` хранит обоснование выбора и контрольную сумму `frozen_config.json`. Приложение читает контрольный прогон `20261221-audit`. Создание другого прогона само по себе источник приложения не меняет.
 
-Для короткого прогона с выбранными параметрами используйте конфигурацию из созданного каталога.
+Для короткого прогона с выбранными параметрами используйте конфигурацию из созданного каталога. Для [проверки v1](docs/experiment-methods.md) укажите режим `legacy` явно.
 
 ```bash
 pilot_dir="results/next/$(date +%Y%m%d-%H%M%S)-pilot"
@@ -107,7 +132,7 @@ python scripts/validate_results.py --results-dir results/v2/20261219-v2/baseline
 python scripts/validate_results.py --results-dir results/v2/20261219-v2/candidate
 ```
 
-[Спецификация](docs/v2-spec.md) и [таблицы](docs/results/v2/20261219-v2/report/) относятся к прогону от 19 декабря. Полный набор команд доступен через `git show 93fb21c:README.md`. Для пересчёта используйте отдельную копию.
+[Методика](docs/experiment-methods-v2.md) и [таблицы](docs/results/v2/20261219-v2/report/) относятся к прогону от 19 декабря. Код этого опыта сохранён в коммите `93fb21c`.
 
 `python -m vkr repair` использует [контрольные суммы](configs/physionet.sha256). Для уже скачанных файлов есть вариант `python -m vkr repair --from-dir "$HOME/Downloads"`. Сегмент `3238451_0005` исключён из-за несоответствия размера заголовку.
 

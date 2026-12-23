@@ -154,7 +154,7 @@
 | Причины потерь на x02 | `apnea/apnea_x02_summary.json`, `apnea/x02_detail_neurokit.csv` |
 | Помехи и их интенсивность | `mimic/mimic_by_split_kind_target_level.csv`, строки `split=test`, `target=ecg`, `method=neurokit` |
 | Исходное качество ЭКГ | `mimic/mimic_by_source.csv` |
-| Пульсовая волна и длинные записи | `mimic/mimic_by_target.csv`, `long/long_aggregate_overall.csv`, `long/long_skipped.csv` |
+| Пульсовая волна и длинные записи | `mimic/mimic_overall.csv`, `long/long_aggregate_overall.csv`, `long/long_skipped.csv` |
 
 Для покрытия делите `count_matched` на `count_reference`. Долю выданных RR считайте как `count_issued / count_proposed`. Для доли расхождений на Apnea-ECG используйте `wrong_num / wrong_den`. При объединении строк сначала суммируйте числители и знаменатели по отдельности.
 

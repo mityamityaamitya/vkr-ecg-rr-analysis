@@ -376,29 +376,6 @@ def _aggregate_methods(
     return out
 
 
-def _flatten_record_results(
-    record_results: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    for rec in record_results:
-        for method, data in rec["methods"].items():
-            result = data["result"]
-            for stage, stage_data in result["stages"].items():
-                rows.append(
-                    {
-                        "record": rec["record"],
-                        "method": method,
-                        "stage": stage,
-                        "elapsed_s": data["elapsed_s"],
-                        "n_peaks": data["n_peaks"],
-                        "n_results": data["n_results"],
-                        "peaks": result["peaks"],
-                        "stages": {stage: stage_data},
-                    }
-                )
-    return rows
-
-
 def _load_windows(
     tables_dir: Path,
 ) -> list[dict[str, Any]]:

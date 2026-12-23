@@ -1,22 +1,2 @@
-contourpy==1.4.0
-cycler==0.12.1
-fonttools==4.69.1
-iniconfig==2.3.0
-kiwisolver==1.5.1
-librt==0.8.1
-matplotlib==3.11.2
-mypy==1.19.1
-mypy-extensions==1.1.0
-numpy==2.5.5
-packaging==26.4
-pathspec==1.1.1
-pillow==13.0.0
-pluggy==1.7.0
-pygments==2.21.0
-pyparsing==3.3.3
-pytest==9.0.2
-python-dateutil==2.9.0.post0
-ruff==0.15.2
-scipy==1.18.1
-six==1.17.0
-typing-extensions==4.16.0
+-r requirements-full.txt
+-r requirements-ui.txt
